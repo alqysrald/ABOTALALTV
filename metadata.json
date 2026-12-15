@@ -1,0 +1,6 @@
+{
+  "name": "ABOTALAL TV",
+  "description": "Local Wi-Fi entertainment lounge management, HTTP/WebSocket streaming server, and browser viewer portal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

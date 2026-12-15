@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">ABOTALAL TV</string>
+    <string name="server_notification_channel_name">خادم البث المحلي</string>
+    <string name="server_notification_title">ABOTALAL TV - الخادم نشط</string>
+</resources>

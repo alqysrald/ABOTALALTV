@@ -1,0 +1,565 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.db.CategoryEntity
+import com.example.data.db.ViewerBehaviorEventEntity
+import com.example.data.db.ViewerEntity
+import com.example.data.db.ViewerSessionEntity
+import com.example.data.db.ViewingPolicyEntity
+import com.example.mikrotik.MikroTikActiveClient
+import com.example.mikrotik.MikroTikTestResult
+import com.example.ui.components.AbotalalScreenHeader
+import com.example.ui.components.CinemaCard
+import com.example.ui.components.EmptySectionCard
+import com.example.ui.components.SectionGradientBackground
+import com.example.ui.components.abotalalDarkFieldColors
+import com.example.ui.theme.*
+import com.example.ui.util.formatBytes
+import com.example.ui.util.formatDurationSeconds
+import com.example.ui.util.formatTimestamp
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Composable
+fun ViewersScreen(
+    viewers: List<ViewerEntity>,
+    activeSessions: List<ViewerSessionEntity>,
+    categories: List<CategoryEntity>,
+    behaviorEvents: List<ViewerBehaviorEventEntity> = emptyList(),
+    onToggleBlock: (ViewerEntity) -> Unit,
+    onToggleChatBlock: (ViewerEntity) -> Unit,
+    onUpdateSubscription: (ViewerEntity, String, Boolean) -> Unit,
+    onUpdateBlockedCategories: (ViewerEntity, String) -> Unit,
+    onDisconnectSession: (ViewerSessionEntity) -> Unit,
+    onSendDirectMessage: (Long, String) -> Unit,
+    onOpenSubscriptions: () -> Unit = {},
+    onBack: () -> Unit
+) {
+    var tab by remember { mutableIntStateOf(0) }
+    var messageTarget by remember { mutableStateOf<ViewerEntity?>(null) }
+    var categoryTarget by remember { mutableStateOf<ViewerEntity?>(null) }
+    var behaviorTarget by remember { mutableStateOf<ViewerEntity?>(null) }
+
+    SectionGradientBackground {
+        Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+            AbotalalScreenHeader(
+                title = "إدارة المشاهدين والجلسات",
+                subtitle = "متصل حالياً: ${activeSessions.size} | مسجل: ${viewers.size}",
+                onBack = onBack,
+                actions = {
+                    Button(
+                        onClick = onOpenSubscriptions,
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGold)
+                    ) { Text("الأكواد والحسابات", color = DeepNavyVoid, fontWeight = FontWeight.Black) }
+                }
+            )
+
+            TabRow(selectedTabIndex = tab, containerColor = DeepNavySurface) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("المتصلون الآن (${activeSessions.size})") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("جميع الأجهزة (${viewers.size})") })
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (tab == 0) {
+                    if (activeSessions.isEmpty()) {
+                        item { EmptySectionCard(Icons.Default.Devices, "لا يوجد مشاهدون متصلون حالياً", "عند فتح رابط الاستراحة من أي متصفح ستظهر جلسته هنا فوراً") }
+                    } else {
+                        items(activeSessions, key = { it.id }) { s ->
+                            val viewer = viewers.firstOrNull { it.id == s.viewerId }
+                            CinemaCard(modifier = Modifier.fillMaxWidth()) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text(viewer?.displayName ?: s.deviceName, style = MaterialTheme.typography.titleMedium, color = CrispWhite)
+                                    Text(s.playbackState, style = MaterialTheme.typography.labelMedium, color = EmeraldSuccess)
+                                }
+                                Text("IP: ${s.ipAddress} | MAC: ${viewer?.macAddress?.ifBlank { "عبر MikroTik فقط" } ?: "-"}", style = MaterialTheme.typography.bodySmall, color = SoftSilver)
+                                Text("الجهاز: ${s.deviceName} | المتصفح: ${s.browserInfo}", style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+                                Text("الدخول: ${formatTimestamp(s.startedAt)} | المدة: ${formatDurationSeconds((System.currentTimeMillis() - s.startedAt) / 1000)}", style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+                                if (s.currentContentTitle.isNotBlank()) {
+                                    Text("يشاهد الآن: ${s.currentContentTitle}", style = MaterialTheme.typography.labelMedium, color = RoyalGold)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { onDisconnectSession(s) }) { Text("فصل الجلسة") }
+                                    if (viewer != null) {
+                                        OutlinedButton(onClick = { messageTarget = viewer }) { Text("رسالة مباشرة") }
+                                        OutlinedButton(onClick = { onToggleBlock(viewer) }) {
+                                            Text(if (viewer.isBlocked) "إلغاء الحظر" else "حظر", color = CinemaRedSoft)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(viewers, key = { it.id }) { v ->
+                        CinemaCard(modifier = Modifier.fillMaxWidth(), borderColor = if (v.isBlocked) CinemaRed else SubtleBorder) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Text(v.displayName, style = MaterialTheme.typography.titleMedium, color = CrispWhite)
+                                Text(v.subscriptionType, style = MaterialTheme.typography.labelMedium, color = RoyalGold)
+                            }
+                            Text("IP: ${v.ipAddress} | ${v.deviceName} (${v.browserInfo})", style = MaterialTheme.typography.bodySmall, color = SoftSilver)
+                            if (v.phoneNumber.isNotBlank() || v.activatedCode.isNotBlank()) {
+                                Text(
+                                    "هاتف: ${v.phoneNumber.ifBlank { "-" }} | كود: ${v.activatedCode.ifBlank { "-" }} | ينتهي: ${if (v.expiresAt > 0) formatTimestamp(v.expiresAt) else "مفتوح"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = RoyalGoldBright
+                                )
+                            }
+                            Text("إجمالي المشاهدة: ${formatDurationSeconds(v.totalWatchSeconds)} | آخر ظهور: ${formatTimestamp(v.lastSeenAt)}", style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = v.isAllowed, onClick = { onUpdateSubscription(v, v.subscriptionType, !v.isAllowed) }, label = { Text(if (v.isAllowed) "مسموح" else "موقوف") })
+                                FilterChip(selected = v.isChatBlocked, onClick = { onToggleChatBlock(v) }, label = { Text(if (v.isChatBlocked) "الشات محظور" else "الشات متاح") })
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = { behaviorTarget = v }, modifier = Modifier.weight(1f)) {
+                                    Text("تحليل السلوك", color = RoyalGoldBright)
+                                }
+                                OutlinedButton(onClick = { categoryTarget = v }, modifier = Modifier.weight(1f)) { Text("الأقسام") }
+                                OutlinedButton(onClick = { messageTarget = v }) { Text("رسالة") }
+                                OutlinedButton(onClick = { onToggleBlock(v) }) {
+                                    Text(if (v.isBlocked) "فك الحظر" else "حظر", color = CinemaRedSoft)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    messageTarget?.let { target ->
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { messageTarget = null },
+            containerColor = DeepNavyCard,
+            titleContentColor = CrispWhite,
+            textContentColor = SoftSilver,
+            title = { Text("رسالة مباشرة إلى ${target.displayName}") },
+            text = { OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("نص الرسالة") }, colors = abotalalDarkFieldColors(), modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { Button(onClick = { onSendDirectMessage(target.id, text); messageTarget = null }) { Text("إرسال") } },
+            dismissButton = { TextButton(onClick = { messageTarget = null }) { Text("إلغاء") } }
+        )
+    }
+
+    categoryTarget?.let { target ->
+        val currentBlocked = remember(target) {
+            runCatching { Json.decodeFromString<List<Long>>(target.blockedCategoryIdsJson) }.getOrDefault(emptyList()).toMutableStateList()
+        }
+        AlertDialog(
+            onDismissRequest = { categoryTarget = null },
+            containerColor = DeepNavyCard,
+            titleContentColor = CrispWhite,
+            textContentColor = SoftSilver,
+            title = { Text("تقييد أقسام على ${target.displayName}") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    categories.forEach { c ->
+                        val isBlocked = c.id in currentBlocked
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Checkbox(
+                                checked = !isBlocked,
+                                onCheckedChange = { allowed ->
+                                    if (allowed) currentBlocked.remove(c.id) else if (c.id !in currentBlocked) currentBlocked.add(c.id)
+                                }
+                            )
+                            Text(c.title)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdateBlockedCategories(target, Json.encodeToString(currentBlocked.toList()))
+                    categoryTarget = null
+                }) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { categoryTarget = null }) { Text("إلغاء") } }
+        )
+    }
+
+    behaviorTarget?.let { target ->
+        val viewerEvents = remember(behaviorEvents, target.id) {
+            behaviorEvents.filter { it.viewerId == target.id }.sortedByDescending { it.createdAt }
+        }
+        val topCategories = remember(viewerEvents) {
+            viewerEvents.filter { it.categoryTitle.isNotBlank() }
+                .groupingBy { it.categoryTitle }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .take(5)
+        }
+        val topSubCategories = remember(viewerEvents) {
+            viewerEvents.filter { it.subCategory.isNotBlank() }
+                .groupingBy { it.subCategory }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .take(5)
+        }
+        val searches = remember(viewerEvents) {
+            viewerEvents.filter { it.eventType == "SEARCH_QUERY" && it.queryText.isNotBlank() }
+                .map { it.queryText }
+                .distinct()
+                .take(8)
+        }
+        val totalInteractions = viewerEvents.size
+        val downloadsCount = viewerEvents.count { it.eventType == "DOWNLOAD_APP" || it.eventType == "DOWNLOAD_BOOK" }
+        val playsCount = viewerEvents.count { it.eventType == "PLAY_START" }
+
+        AlertDialog(
+            onDismissRequest = { behaviorTarget = null },
+            containerColor = DeepNavyCard,
+            titleContentColor = CrispWhite,
+            textContentColor = SoftSilver,
+            title = { Text("تحليل سلوك واهتمامات: ${target.displayName}", color = RoyalGoldBright, fontWeight = FontWeight.Black) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "التفاعلات المسجلة: $totalInteractions | التشغيل: $playsCount | التحميلات: $downloadsCount | المشاهدة: ${formatDurationSeconds(target.totalWatchSeconds)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = RoyalBlueGlow
+                    )
+                    HorizontalDivider(color = SubtleBorder)
+                    Text("أكثر الأقسام اهتماماً:", style = MaterialTheme.typography.titleSmall, color = RoyalGold)
+                    if (topCategories.isEmpty()) {
+                        Text("لا توجد بيانات أقسام كافية بعد", style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+                    } else {
+                        val maxCat = topCategories.maxOf { it.value }.coerceAtLeast(1)
+                        topCategories.forEach { (catTitle, count) ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(catTitle, color = CrispWhite, style = MaterialTheme.typography.bodySmall)
+                                    Text("$count تفاعل", color = RoyalGoldBright, style = MaterialTheme.typography.labelSmall)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { count.toFloat() / maxCat.toFloat() },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                                    color = RoyalBlueBright,
+                                    trackColor = DeepNavyVoid
+                                )
+                            }
+                        }
+                    }
+                    if (topSubCategories.isNotEmpty()) {
+                        Text("التصنيفات الفرعية المفضلة:", style = MaterialTheme.typography.titleSmall, color = RoyalGold)
+                        topSubCategories.forEach { (sub, c) ->
+                            Text("• $sub ($c)", color = SoftSilver, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (searches.isNotEmpty()) {
+                        Text("أحدث عمليات البحث:", style = MaterialTheme.typography.titleSmall, color = RoyalGold)
+                        Text(searches.joinToString(" • "), color = EmeraldSuccess, style = MaterialTheme.typography.bodySmall)
+                    }
+                    HorizontalDivider(color = SubtleBorder)
+                    Text("السجل الزمني للنشاط:", style = MaterialTheme.typography.titleSmall, color = RoyalGold)
+                    if (viewerEvents.isEmpty()) {
+                        Text("لم يرسل هذا المستخدم أحداث سلوك بعد", color = MutedSlate, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        viewerEvents.take(20).forEach { ev ->
+                            val desc = ev.contentTitle.ifBlank { ev.categoryTitle.ifBlank { ev.queryText } }
+                            Text(
+                                "• [${ev.eventType}] $desc (${formatTimestamp(ev.createdAt)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftSilver
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { behaviorTarget = null }) { Text("إغلاق") }
+            }
+        )
+    }
+}
+
+@Composable
+fun PolicyAndMikrotikScreen(
+    policy: ViewingPolicyEntity,
+    categories: List<CategoryEntity>,
+    testResult: MikroTikTestResult?,
+    hotspotClients: List<MikroTikActiveClient>,
+    liveHostIp: String = "192.168.88.10",
+    livePort: Int = 8080,
+    onCopyScript: (String) -> Unit = {},
+    onSavePolicy: (ViewingPolicyEntity) -> Unit,
+    onTestMikrotik: (ViewingPolicyEntity) -> Unit,
+    onPushRule: (ViewingPolicyEntity, String, String, String) -> Unit,
+    onBack: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    var cfg by remember(policy) { mutableStateOf(policy) }
+    var ruleIp by remember { mutableStateOf("") }
+    var showConfirmPush by remember { mutableStateOf(false) }
+    var guideRosVersion by remember { mutableStateOf("v7") }
+
+    val freeCats = remember(cfg) {
+        runCatching { Json.decodeFromString<List<Long>>(cfg.freeCategoryIdsJson) }.getOrDefault(emptyList()).toMutableStateList()
+    }
+
+    SectionGradientBackground {
+        Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+            AbotalalScreenHeader(title = "سياسة المشاهدة وMikroTik", subtitle = "المجاني / المدفوع / المختلط ودليل الراوتر", onBack = onBack)
+
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CinemaCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("نظام المشاهدة والاشتراكات", style = MaterialTheme.typography.titleMedium, color = RoyalGold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("FREE" to "مجاني", "PAID" to "مدفوع", "HYBRID" to "مختلط").forEach { (k, label) ->
+                            FilterChip(selected = cfg.mode == k, onClick = { cfg = cfg.copy(mode = k) }, label = { Text(label) })
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cfg.sessionValidityMinutes.toString(),
+                            onValueChange = { cfg = cfg.copy(sessionValidityMinutes = it.toIntOrNull() ?: 240) },
+                            label = { Text("صلاحية الجلسة (دقيقة)") },
+                            colors = abotalalDarkFieldColors(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = cfg.maxConcurrentSessions.toString(),
+                            onValueChange = { cfg = cfg.copy(maxConcurrentSessions = it.toIntOrNull() ?: 100) },
+                            label = { Text("الحد الأقصى للجلسات") },
+                            colors = abotalalDarkFieldColors(),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("إيقاف المشاهدة عند انتهاء الصلاحية", color = CrispWhite)
+                        Switch(checked = cfg.stopOnExpiry, onCheckedChange = { cfg = cfg.copy(stopOnExpiry = it) })
+                    }
+                }
+
+                if (cfg.mode == "HYBRID") {
+                    CinemaCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("تحديد الأقسام المجانية (والباقي مدفوع)", style = MaterialTheme.typography.titleSmall, color = RoyalGold)
+                        categories.forEach { c ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = c.id in freeCats,
+                                    onCheckedChange = { checked ->
+                                        if (checked && c.id !in freeCats) freeCats.add(c.id) else freeCats.remove(c.id)
+                                        cfg = cfg.copy(freeCategoryIdsJson = Json.encodeToString(freeCats.toList()))
+                                    }
+                                )
+                                Text(c.title, color = CrispWhite)
+                            }
+                        }
+                    }
+                }
+
+                // Technical Honesty Card + MikroTik Integration
+                CinemaCard(modifier = Modifier.fillMaxWidth(), borderColor = AmberWarning.copy(alpha = 0.7f)) {
+                    Text("ملاحظة هندسية مهمة حول استهلاك الكرت", style = MaterialTheme.typography.titleSmall, color = AmberWarning)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "تغيير واجهة المتصفح وحدها لا يعفي حركة البيانات من رصيد كرت Hotspot. الإعفاء الفعلي يتطلب إعداد قوائم Address-Lists وقواعد Firewall Mangle / Walled Garden على راوتر MikroTik.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SoftSilver
+                    )
+                }
+
+                CinemaCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("تكامل راوتر MikroTik RouterOS", style = MaterialTheme.typography.titleMedium, color = RoyalGold)
+                        Switch(checked = cfg.mikrotikEnabled, onCheckedChange = { cfg = cfg.copy(mikrotikEnabled = it) })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = cfg.mikrotikApiType == "BINARY", onClick = { cfg = cfg.copy(mikrotikApiType = "BINARY", mikrotikPort = 8728) }, label = { Text("RouterOS API (8728)") })
+                        FilterChip(selected = cfg.mikrotikApiType == "REST", onClick = { cfg = cfg.copy(mikrotikApiType = "REST", mikrotikPort = 80) }, label = { Text("REST API v7+") })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = cfg.mikrotikHost, onValueChange = { cfg = cfg.copy(mikrotikHost = it) }, label = { Text("IP الراوتر") }, colors = abotalalDarkFieldColors(), modifier = Modifier.weight(2f))
+                        OutlinedTextField(value = cfg.mikrotikPort.toString(), onValueChange = { cfg = cfg.copy(mikrotikPort = it.toIntOrNull() ?: 8728) }, label = { Text("المنفذ") }, colors = abotalalDarkFieldColors(), modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = cfg.mikrotikUsername, onValueChange = { cfg = cfg.copy(mikrotikUsername = it) }, label = { Text("اسم المستخدم") }, colors = abotalalDarkFieldColors(), modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = cfg.mikrotikPassword, onValueChange = { cfg = cfg.copy(mikrotikPassword = it) }, label = { Text("كلمة المرور") }, colors = abotalalDarkFieldColors(), modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = cfg.mikrotikFreeAddressList, onValueChange = { cfg = cfg.copy(mikrotikFreeAddressList = it) }, label = { Text("قائمة المجاني") }, colors = abotalalDarkFieldColors(), modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = cfg.mikrotikHotspotServer, onValueChange = { cfg = cfg.copy(mikrotikHotspotServer = it) }, label = { Text("خادم Hotspot") }, colors = abotalalDarkFieldColors(), modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { onTestMikrotik(cfg) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
+                    ) { Text("اختبار الاتصال بالراوتر وفحص الصلاحيات") }
+
+                    if (testResult != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(testResult.message, color = if (testResult.success) EmeraldSuccess else CinemaRedSoft, style = MaterialTheme.typography.bodySmall)
+                        if (testResult.success) {
+                            Text(
+                                "الهوية: ${testResult.routerIdentity} | RouterOS: ${testResult.routerOsVersion} | اللوحة: ${testResult.boardName} | عملاء Hotspot: ${testResult.activeHotspotCount}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SoftSilver
+                            )
+                        }
+                    }
+
+                    if (hotspotClients.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("متصلو Hotspot النشطون (${hotspotClients.size}):", style = MaterialTheme.typography.labelMedium, color = RoyalGold)
+                        hotspotClients.take(5).forEach { hc ->
+                            Text("• ${hc.user} | ${hc.address} | MAC: ${hc.macAddress}", style = MaterialTheme.typography.bodySmall, color = SoftSilver)
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = ruleIp, onValueChange = { ruleIp = it }, label = { Text("IP لإضافته لقائمة المجاني") }, colors = abotalalDarkFieldColors(), modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = { if (ruleIp.isNotBlank()) showConfirmPush = true }) { Text("إضافة قاعدة", color = CrispWhite) }
+                    }
+                }
+
+                // Interactive Copy-Ready MikroTik Setup Guide (RouterOS v6 & v7)
+                CinemaCard(modifier = Modifier.fillMaxWidth(), borderColor = RoyalBlueBright.copy(alpha = 0.6f)) {
+                    Text("دليل وأوامر إعداد راوتر MikroTik التلقائي", style = MaterialTheme.typography.titleMedium, color = RoyalGold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "استخدم الأوامر التالية في Winbox / Terminal لفتح الاستراحة على $liveHostIp:$livePort وتمريرها عبر Hotspot Walled Garden بدون خصم من رصيد الكرت:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SoftSilver
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = guideRosVersion == "v7", onClick = { guideRosVersion = "v7" }, label = { Text("RouterOS v7") })
+                        FilterChip(selected = guideRosVersion == "v6", onClick = { guideRosVersion = "v6" }, label = { Text("RouterOS v6") })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    val hostTarget = liveHostIp.ifBlank { "192.168.88.10" }
+                    val mikrotikScript = remember(guideRosVersion, hostTarget, livePort, cfg.mikrotikFreeAddressList, cfg.mikrotikHotspotServer) {
+                        if (guideRosVersion == "v7") {
+                            """
+# 1. إعفاء سيرفر ABOTALAL TV في Walled Garden
+/ip hotspot walled-garden ip
+add action=accept comment="ABOTALAL_TV_FREE" dst-address=$hostTarget dst-port=$livePort protocol=tcp
+
+# 2. قائمة العناوين المجانية وسرعة محلية فائقة
+/ip firewall address-list
+add address=$hostTarget list=${cfg.mikrotikFreeAddressList} comment="ABOTALAL_SERVER"
+
+/ip firewall mangle
+add chain=prerouting dst-address=$hostTarget protocol=tcp dst-port=$livePort action=mark-packet new-packet-mark=abotalal_pkt passthrough=yes
+add chain=postrouting src-address=$hostTarget protocol=tcp src-port=$livePort action=mark-packet new-packet-mark=abotalal_pkt passthrough=yes
+
+/queue simple
+add name="ABOTALAL_TV_UNLIMITED" target="" packet-marks=abotalal_pkt max-limit=1000M/1000M priority=1/1 comment="ABOTALAL Local Bypass"
+
+# 3. تفعيل REST API للربط مع التطبيق (RouterOS v7+)
+/ip service set www port=80 disabled=no
+                            """.trimIndent()
+                        } else {
+                            """
+# 1. Walled Garden IP للوصول بدون تسجيل الدخول على v6
+/ip hotspot walled-garden ip
+add action=accept comment="ABOTALAL_TV_FREE" disabled=no dst-address=$hostTarget dst-port=$livePort protocol=tcp server=${cfg.mikrotikHotspotServer}
+
+# 2. استثناء الترافيك من حساب الكرت وتحديد أولوية البث المحلي
+/ip firewall address-list
+add address=$hostTarget list=${cfg.mikrotikFreeAddressList} comment="ABOTALAL_SERVER"
+
+/ip firewall mangle
+add action=mark-connection chain=forward comment="ABOTALAL_CONN" dst-address=$hostTarget new-connection-mark=abotalal_conn passthrough=yes
+add action=mark-packet chain=forward connection-mark=abotalal_conn new-packet-mark=abotalal_pkt passthrough=no
+
+/queue simple
+add max-limit=500M/500M name="ABOTALAL_TV_FREE_QUEUE" packet-marks=abotalal_pkt target=""
+
+# 3. تفعيل منفذ API v6
+/ip service set api port=${cfg.mikrotikPort} disabled=no
+                            """.trimIndent()
+                        }
+                    }
+
+                    Surface(
+                        color = DeepNavyVoid,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = mikrotikScript,
+                            color = EmeraldBright,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(mikrotikScript))
+                            onCopyScript(mikrotikScript)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGold),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = DeepNavyVoid)
+                        Spacer(Modifier.width(6.dp))
+                        Text("نسخ أوامر MikroTik ($guideRosVersion)", color = DeepNavyVoid, fontWeight = FontWeight.Black)
+                    }
+                }
+
+                Button(
+                    onClick = { onSavePolicy(cfg) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess)
+                ) { Text("حفظ السياسة وإعدادات التكامل") }
+            }
+        }
+    }
+
+    if (showConfirmPush) {
+        AlertDialog(
+            onDismissRequest = { showConfirmPush = false },
+            containerColor = DeepNavyCard,
+            titleContentColor = CrispWhite,
+            textContentColor = SoftSilver,
+            title = { Text("تأكيد تعديل إعدادات MikroTik") },
+            text = { Text("سيتم إرسال أمر إضافة العنوان $ruleIp إلى قائمة Firewall Address-List المسماة (${cfg.mikrotikFreeAddressList}). هل توافق على التنفيذ؟") },
+            confirmButton = {
+                Button(onClick = {
+                    onPushRule(cfg, cfg.mikrotikFreeAddressList, ruleIp.trim(), "ABOTALAL_TV_FREE")
+                    showConfirmPush = false
+                }) { Text("نعم، نفّذ الآن") }
+            },
+            dismissButton = { TextButton(onClick = { showConfirmPush = false }) { Text("إلغاء") } }
+        )
+    }
+}
