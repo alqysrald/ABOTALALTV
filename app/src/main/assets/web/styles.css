@@ -589,8 +589,8 @@ body {
 }
 .studio-ticker-track.dir-RTL { animation: tickerMarqueeRtl var(--ticker-dur, 20s) linear infinite; }
 .studio-ticker-track.dir-LTR { animation: tickerMarqueeLtr var(--ticker-dur, 20s) linear infinite; }
-@keyframes tickerMarqueeRtl { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
-@keyframes tickerMarqueeLtr { 0% { transform: translateX(100%); } 100% { transform: translateX(-100%); } }
+@keyframes tickerMarqueeRtl { 0% { transform: translateX(100%); } 100% { transform: translateX(-100%); } }
+@keyframes tickerMarqueeLtr { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
 
 .studio-lower-third {
   position: absolute; right: 16px; bottom: 52px; z-index: 6;

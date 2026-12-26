@@ -12,6 +12,7 @@ import com.example.data.model.LoungeIconConfig
 import com.example.data.model.LoungeIdentityConfig
 import com.example.data.model.OccasionThemeConfig
 import com.example.data.model.ServerSettingsConfig
+import com.example.data.model.ViewerAppControlConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -104,6 +105,12 @@ class AbotalalRepository(
         else runCatching { json.decodeFromString<LiveStudioOverlayConfig>(raw) }.getOrDefault(LiveStudioOverlayConfig())
     }
 
+    val viewerAppControl: Flow<ViewerAppControlConfig> = db.settingsDao().observeAll().map { list ->
+        val raw = list.firstOrNull { it.key == KEY_VIEWER_CONTROL_JSON }?.value
+        if (raw.isNullOrBlank()) ViewerAppControlConfig()
+        else runCatching { json.decodeFromString<ViewerAppControlConfig>(raw) }.getOrDefault(ViewerAppControlConfig())
+    }
+
     suspend fun ensureInitialized() {
         val existingCats = db.categoryDao().getAll()
         if (existingCats.isEmpty()) {
@@ -152,6 +159,9 @@ class AbotalalRepository(
         }
         if (db.settingsDao().getByKey(KEY_STUDIO_OVERLAY_JSON) == null) {
             saveLiveStudioOverlay(LiveStudioOverlayConfig())
+        }
+        if (db.settingsDao().getByKey(KEY_VIEWER_CONTROL_JSON) == null) {
+            saveViewerAppControl(ViewerAppControlConfig())
         }
     }
 
@@ -279,6 +289,22 @@ class AbotalalRepository(
                 key = KEY_STUDIO_OVERLAY_JSON,
                 value = json.encodeToString(config),
                 category = "STUDIO"
+            )
+        )
+    }
+
+    suspend fun getViewerAppControlSnapshot(): ViewerAppControlConfig {
+        val raw = db.settingsDao().getByKey(KEY_VIEWER_CONTROL_JSON)?.value
+        return if (raw.isNullOrBlank()) ViewerAppControlConfig()
+        else runCatching { json.decodeFromString<ViewerAppControlConfig>(raw) }.getOrDefault(ViewerAppControlConfig())
+    }
+
+    suspend fun saveViewerAppControl(config: ViewerAppControlConfig) {
+        db.settingsDao().upsert(
+            SettingsEntity(
+                key = KEY_VIEWER_CONTROL_JSON,
+                value = json.encodeToString(config),
+                category = "VIEWER_CONTROL"
             )
         )
     }
@@ -774,6 +800,7 @@ class AbotalalRepository(
         const val KEY_ICON_CONFIG_JSON = "lounge_icon_config_json"
         const val KEY_FALLBACK_IMAGES_JSON = "lounge_fallback_images_json"
         const val KEY_STUDIO_OVERLAY_JSON = "lounge_studio_overlay_json"
+        const val KEY_VIEWER_CONTROL_JSON = "lounge_viewer_control_json"
 
         val SERIES_SUBCATEGORIES = listOf(
             "المسلسلات اليمنية",

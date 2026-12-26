@@ -8,6 +8,7 @@ import com.example.data.model.LiveStudioOverlayConfig
 import com.example.data.model.LoungeIconConfig
 import com.example.data.model.LoungeIdentityConfig
 import com.example.data.model.OccasionThemeConfig
+import com.example.data.model.ViewerAppControlConfig
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -25,6 +26,7 @@ data class BootstrapResponse(
     val iconConfig: LoungeIconConfig = LoungeIconConfig(),
     val fallbackImages: FallbackImagesConfig = FallbackImagesConfig(),
     val studioOverlay: LiveStudioOverlayConfig = LiveStudioOverlayConfig(),
+    val viewerControl: ViewerAppControlConfig = ViewerAppControlConfig(),
     val downloadsGlobalEnabled: Boolean = true,
     val downloadsDefaultMode: String = "FREE",
     val categories: List<CategoryEntity>,

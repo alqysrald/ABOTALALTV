@@ -38,15 +38,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import com.example.data.db.LiveChannelEntity
 import com.example.data.db.MediaFileEntity
+import com.example.data.db.MovieEntity
 import com.example.data.model.LiveStudioOverlayConfig
 import com.example.data.model.ServerRuntimeStatus
+import com.example.data.model.StudioScheduleItem
 import com.example.server.ScreenBroadcastState
 import com.example.server.StreamingForegroundService
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.util.formatBytes
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.io.File
+import java.util.UUID
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -60,6 +70,8 @@ fun LiveBroadcastStudioScreen(
     onSaveOverlay: (LiveStudioOverlayConfig) -> Unit,
     onSetPaused: (Boolean) -> Unit,
     onStopScreenBroadcast: () -> Unit,
+    availableMovies: List<MovieEntity> = emptyList(),
+    availableChannels: List<LiveChannelEntity> = emptyList(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -132,6 +144,25 @@ fun LiveBroadcastStudioScreen(
             }
         }
     }
+    val scheduleVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            onImportMedia(it, "videos") { m ->
+                val item = StudioScheduleItem(
+                    id = UUID.randomUUID().toString(),
+                    title = m.fileName.substringBeforeLast('.'),
+                    sourceType = "LOCAL_VIDEO",
+                    localPath = m.relativePath,
+                    durationSec = 0,
+                    enabled = true
+                )
+                cfg = cfg.copy(scheduleQueue = cfg.scheduleQueue + item)
+                isDirty = true
+            }
+        }
+    }
+    var newScheduleTitle by remember { mutableStateOf("") }
+    var newScheduleUrl by remember { mutableStateOf("") }
+    var showContentPickerDialog by remember { mutableStateOf(false) }
 
     val isOnAir = cfg.isLiveOnAir || screenState.isCapturing
 
@@ -234,6 +265,7 @@ fun LiveBroadcastStudioScreen(
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("شريط الأخبار", fontWeight = FontWeight.Bold) })
                     Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("الشعار والهوية", fontWeight = FontWeight.Bold) })
                     Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("وسائط PIP", fontWeight = FontWeight.Bold) })
+                    Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("جدولة البث (${cfg.scheduleQueue.size})", fontWeight = FontWeight.Bold) })
                 }
 
                 when (selectedTab) {
@@ -483,13 +515,36 @@ fun LiveBroadcastStudioScreen(
                             Text("الموضع والاتجاه والوزن:", color = SoftSilver, style = MaterialTheme.typography.labelSmall)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("BOTTOM" to "أسفل", "TOP" to "أعلى", "FLOATING_BOTTOM" to "عائم بالأسفل").forEach { (k, label) ->
-                                    FilterChip(selected = cfg.tickerPosition == k, onClick = { cfg = cfg.copy(tickerPosition = k); isDirty = true }, label = { Text(label) })
+                                    FilterChip(
+                                        selected = cfg.tickerPosition == k,
+                                        onClick = {
+                                            cfg = cfg.copy(tickerPosition = k, studioRevision = System.currentTimeMillis())
+                                            isDirty = false
+                                            onSaveOverlay(cfg)
+                                        },
+                                        label = { Text(label) }
+                                    )
                                 }
                                 listOf("RTL" to "يمين ← يسار", "LTR" to "يسار → يمين").forEach { (k, label) ->
-                                    FilterChip(selected = cfg.tickerDirection == k, onClick = { cfg = cfg.copy(tickerDirection = k); isDirty = true }, label = { Text(label) })
+                                    FilterChip(
+                                        selected = cfg.tickerDirection == k,
+                                        onClick = {
+                                            cfg = cfg.copy(tickerDirection = k, studioRevision = System.currentTimeMillis())
+                                            isDirty = false
+                                            onSaveOverlay(cfg)
+                                        },
+                                        label = { Text(label, fontWeight = FontWeight.Black) }
+                                    )
                                 }
                                 listOf("NORMAL" to "عادي", "MEDIUM" to "متوسط", "BOLD" to "عريض").forEach { (k, label) ->
-                                    FilterChip(selected = cfg.tickerFontWeight == k, onClick = { cfg = cfg.copy(tickerFontWeight = k); isDirty = true }, label = { Text(label) })
+                                    FilterChip(
+                                        selected = cfg.tickerFontWeight == k,
+                                        onClick = {
+                                            cfg = cfg.copy(tickerFontWeight = k, studioRevision = System.currentTimeMillis())
+                                            isDirty = true
+                                        },
+                                        label = { Text(label) }
+                                    )
                                 }
                             }
                         }
@@ -602,10 +657,238 @@ fun LiveBroadcastStudioScreen(
                             }
                         }
                     }
+
+                    4 -> {
+                        CinemaCard(modifier = Modifier.fillMaxWidth()) {
+                            Text("جدولة وترتيب محتوى البث المباشر", style = MaterialTheme.typography.titleMedium, color = RoyalGold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "أضف عدة مقاطع فيديو أو أفلام أو قنوات أو روابط ورتبها لتعمل بالتتابع داخل البث المباشر للاستوديو.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SoftSilver
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("الانتقال التلقائي للعنصر التالي", color = CrispWhite, style = MaterialTheme.typography.bodySmall)
+                                Switch(checked = cfg.scheduleAutoAdvance, onCheckedChange = { cfg = cfg.copy(scheduleAutoAdvance = it); isDirty = true })
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("إعادة تكرار الجدول باستمرار", color = CrispWhite, style = MaterialTheme.typography.bodySmall)
+                                Switch(checked = cfg.scheduleLoopEnabled, onCheckedChange = { cfg = cfg.copy(scheduleLoopEnabled = it); isDirty = true })
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { showContentPickerDialog = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("من مكتبة الاستراحة")
+                                }
+                                OutlinedButton(
+                                    onClick = { scheduleVideoPicker.launch(arrayOf("video/*", "*/*")) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("فيديو من الجهاز")
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = newScheduleTitle,
+                                onValueChange = { newScheduleTitle = it },
+                                label = { Text("عنوان فقرة / رابط مخصص") },
+                                singleLine = true,
+                                colors = abotalalDarkFieldColors(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = newScheduleUrl,
+                                    onValueChange = { newScheduleUrl = it },
+                                    label = { Text("رابط البث (m3u8 / mp4 / YouTube)") },
+                                    singleLine = true,
+                                    colors = abotalalDarkFieldColors(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        if (newScheduleUrl.isNotBlank()) {
+                                            val item = StudioScheduleItem(
+                                                id = UUID.randomUUID().toString(),
+                                                title = newScheduleTitle.trim().ifBlank { "فقرة بث ${cfg.scheduleQueue.size + 1}" },
+                                                sourceType = "URL",
+                                                sourceUrl = newScheduleUrl.trim(),
+                                                enabled = true
+                                            )
+                                            cfg = cfg.copy(scheduleQueue = cfg.scheduleQueue + item)
+                                            newScheduleTitle = ""
+                                            newScheduleUrl = ""
+                                            isDirty = true
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoyalGold)
+                                ) { Text("إضافة", color = DeepNavyVoid, fontWeight = FontWeight.Black) }
+                            }
+
+                            if (cfg.scheduleQueue.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val prev = if (cfg.activeScheduleIndex <= 0) cfg.scheduleQueue.lastIndex else cfg.activeScheduleIndex - 1
+                                            cfg = cfg.copy(activeScheduleIndex = prev, isLiveOnAir = true, studioRevision = System.currentTimeMillis())
+                                            isDirty = false
+                                            onSaveOverlay(cfg)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("السابق", color = CrispWhite) }
+                                    Button(
+                                        onClick = {
+                                            val next = if (cfg.activeScheduleIndex < 0 || cfg.activeScheduleIndex >= cfg.scheduleQueue.lastIndex) 0 else cfg.activeScheduleIndex + 1
+                                            cfg = cfg.copy(activeScheduleIndex = next, isLiveOnAir = true, studioRevision = System.currentTimeMillis())
+                                            isDirty = false
+                                            onSaveOverlay(cfg)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("تشغيل التالي", fontWeight = FontWeight.Black) }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                cfg.scheduleQueue.forEachIndexed { idx, item ->
+                                    val isActiveItem = idx == cfg.activeScheduleIndex
+                                    Surface(
+                                        color = if (isActiveItem) RoyalBlue.copy(alpha = 0.3f) else DeepNavyElevated,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, if (isActiveItem) CinemaRed else SubtleBorder),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text("${idx + 1}.", color = RoyalGoldBright, fontWeight = FontWeight.Black)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(item.title, color = CrispWhite, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    "${item.sourceType}${if (isActiveItem) " • يُبث الآن" else ""}",
+                                                    color = if (isActiveItem) EmeraldBright else SoftSilver,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                            IconButton(onClick = {
+                                                cfg = cfg.copy(activeScheduleIndex = idx, isLiveOnAir = true, studioRevision = System.currentTimeMillis())
+                                                isDirty = false
+                                                onSaveOverlay(cfg)
+                                            }) {
+                                                Icon(Icons.Default.PlayArrow, contentDescription = "بث الآن", tint = EmeraldBright)
+                                            }
+                                            IconButton(
+                                                enabled = idx > 0,
+                                                onClick = {
+                                                    val m = cfg.scheduleQueue.toMutableList()
+                                                    val tmp = m[idx - 1]; m[idx - 1] = m[idx]; m[idx] = tmp
+                                                    cfg = cfg.copy(scheduleQueue = m); isDirty = true
+                                                }
+                                            ) { Icon(Icons.Default.ArrowUpward, contentDescription = "رفع", tint = CrispWhite) }
+                                            IconButton(
+                                                enabled = idx < cfg.scheduleQueue.lastIndex,
+                                                onClick = {
+                                                    val m = cfg.scheduleQueue.toMutableList()
+                                                    val tmp = m[idx + 1]; m[idx + 1] = m[idx]; m[idx] = tmp
+                                                    cfg = cfg.copy(scheduleQueue = m); isDirty = true
+                                                }
+                                            ) { Icon(Icons.Default.ArrowDownward, contentDescription = "خفض", tint = CrispWhite) }
+                                            IconButton(onClick = {
+                                                val updatedList = cfg.scheduleQueue.filterIndexed { i, _ -> i != idx }
+                                                val newIdx = if (cfg.activeScheduleIndex >= updatedList.size) -1 else cfg.activeScheduleIndex
+                                                cfg = cfg.copy(scheduleQueue = updatedList, activeScheduleIndex = newIdx)
+                                                isDirty = true
+                                            }) { Icon(Icons.Default.Delete, contentDescription = "حذف", tint = CinemaRedSoft) }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Spacer(Modifier.height(10.dp))
+                                Text("لا توجد فقرات مجدولة بعد — أضف فيلماً أو قناة أو فيديو من الأعلى.", color = MutedSlate, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showContentPickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showContentPickerDialog = false },
+            containerColor = DeepNavyCard,
+            titleContentColor = RoyalGold,
+            textContentColor = SoftSilver,
+            title = { Text("اختر محتوى لإضافته لجدول البث") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (availableMovies.isNotEmpty()) {
+                        Text("الأفلام (${availableMovies.size})", color = RoyalGoldBright, fontWeight = FontWeight.Bold)
+                        availableMovies.take(25).forEach { mov ->
+                            TextButton(
+                                onClick = {
+                                    val srcType = if (mov.videoPath.isNotBlank()) "LOCAL_VIDEO" else "URL"
+                                    val item = StudioScheduleItem(
+                                        id = UUID.randomUUID().toString(),
+                                        title = mov.title,
+                                        sourceType = srcType,
+                                        sourceUrl = mov.videoUrl,
+                                        localPath = mov.videoPath,
+                                        enabled = true
+                                    )
+                                    cfg = cfg.copy(scheduleQueue = cfg.scheduleQueue + item)
+                                    isDirty = true
+                                    showContentPickerDialog = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("🎬 ${mov.title}", color = CrispWhite, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                    if (availableChannels.isNotEmpty()) {
+                        Text("قنوات البث المباشر (${availableChannels.size})", color = EmeraldBright, fontWeight = FontWeight.Bold)
+                        availableChannels.filter { it.id != cfg.studioChannelId }.take(25).forEach { ch ->
+                            TextButton(
+                                onClick = {
+                                    val item = StudioScheduleItem(
+                                        id = UUID.randomUUID().toString(),
+                                        title = ch.name,
+                                        sourceType = "URL",
+                                        sourceUrl = ch.streamUrl,
+                                        enabled = true
+                                    )
+                                    cfg = cfg.copy(scheduleQueue = cfg.scheduleQueue + item)
+                                    isDirty = true
+                                    showContentPickerDialog = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("📡 ${ch.name}", color = CrispWhite, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                    if (availableMovies.isEmpty() && availableChannels.isEmpty()) {
+                        Text("لا توجد أفلام أو قنوات مضافة بعد — يمكنك إضافة فيديو من الجهاز أو رابط مباشر.", color = MutedSlate)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showContentPickerDialog = false }) { Text("إغلاق") }
+            }
+        )
     }
 }
 
@@ -789,13 +1072,35 @@ private fun StudioLivePreviewCanvas(
             if (cfg.tickerEnabled && cfg.tickerItems.isNotEmpty()) {
                 val tickerAlign = if (cfg.tickerPosition == "TOP") Alignment.TopCenter else Alignment.BottomCenter
                 val pad = if (cfg.tickerPosition == "FLOATING_BOTTOM") PaddingValues(horizontal = 10.dp, vertical = 8.dp) else PaddingValues(0.dp)
-                val joined = cfg.tickerItems.joinToString("   ✦   ")
+                val joined = remember(cfg.tickerItems) { cfg.tickerItems.joinToString("   ✦   ") }
+                var containerWidthPx by remember { mutableFloatStateOf(300f) }
+                var textWidthPx by remember { mutableFloatStateOf(200f) }
+                var offsetPx by remember(joined, cfg.tickerDirection, cfg.tickerSpeedPxPerSec, cfg.studioRevision) {
+                    mutableFloatStateOf(if (cfg.tickerDirection == "LTR") -220f else 320f)
+                }
+                val speed = cfg.tickerSpeedPxPerSec.coerceIn(20, 220)
+                LaunchedEffect(joined, cfg.tickerDirection, speed, containerWidthPx, textWidthPx) {
+                    offsetPx = if (cfg.tickerDirection == "LTR") -textWidthPx else containerWidthPx
+                    while (isActive) {
+                        delay(20L)
+                        val delta = speed * 0.020f
+                        if (cfg.tickerDirection == "LTR") {
+                            // يسار → يمين
+                            offsetPx += delta
+                            if (offsetPx > containerWidthPx + 24f) offsetPx = -textWidthPx
+                        } else {
+                            // يمين ← يسار (العربي الطبيعي)
+                            offsetPx -= delta
+                            if (offsetPx < -textWidthPx - 24f) offsetPx = containerWidthPx
+                        }
+                    }
+                }
                 Surface(
                     color = tickerBg.copy(alpha = 0.94f),
                     shape = if (cfg.tickerPosition == "FLOATING_BOTTOM") RoundedCornerShape(999.dp) else RoundedCornerShape(0.dp),
                     modifier = Modifier.align(tickerAlign).padding(pad).fillMaxWidth()
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         if (cfg.tickerBadgeText.isNotBlank()) {
                             Surface(color = tickerAccent) {
                                 Text(
@@ -807,13 +1112,23 @@ private fun StudioLivePreviewCanvas(
                                 )
                             }
                         }
-                        Box(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(0.dp))
+                                .onSizeChanged { containerWidthPx = it.width.toFloat().coerceAtLeast(100f) }
+                                .padding(vertical = 4.dp)
+                        ) {
                             Text(
                                 text = joined,
                                 color = tickerFg,
                                 fontSize = (cfg.tickerFontSizeSp - 2).coerceIn(9, 16).sp,
                                 fontWeight = tickerFontWeight,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .onSizeChanged { textWidthPx = it.width.toFloat().coerceAtLeast(80f) }
+                                    .offset { IntOffset(offsetPx.roundToInt(), 0) }
                             )
                         }
                     }

@@ -46,6 +46,7 @@ data class ViewerUiState(
     val iconConfig: LoungeIconConfig = LoungeIconConfig(),
     val fallbackImages: FallbackImagesConfig = FallbackImagesConfig(),
     val studioOverlay: LiveStudioOverlayConfig = LiveStudioOverlayConfig(),
+    val viewerControl: ViewerAppControlConfig = ViewerAppControlConfig(),
     val downloadsGlobalEnabled: Boolean = true,
     val downloadsDefaultMode: String = "FREE",
     val heroSlides: List<HeroSlideDto> = emptyList(),
@@ -221,6 +222,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             iconConfig = boot.iconConfig,
             fallbackImages = boot.fallbackImages,
             studioOverlay = boot.studioOverlay,
+            viewerControl = boot.viewerControl,
             downloadsGlobalEnabled = boot.downloadsGlobalEnabled,
             downloadsDefaultMode = boot.downloadsDefaultMode,
             categories = boot.categories,
@@ -460,12 +462,21 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 return@launch
             }
+            val normalizedRemote = remoteUrl.trim()
             val effectiveUrl = when {
-                sourceType.equals("STUDIO_MJPEG", true) && remoteUrl.isNotBlank() ->
-                    if (remoteUrl.startsWith("http", true)) remoteUrl else "$base$remoteUrl"
-                sourceType.equals("YOUTUBE", true) && remoteUrl.isNotBlank() -> remoteUrl
-                localFilePath.isBlank() && remoteUrl.isNotBlank() ->
-                    if (remoteUrl.startsWith("/", true)) "$base$remoteUrl" else remoteUrl
+                sourceType.equals("STUDIO_MJPEG", true) -> when {
+                    normalizedRemote.startsWith("http", true) -> normalizedRemote
+                    normalizedRemote.startsWith("/") -> "$base$normalizedRemote"
+                    normalizedRemote.isNotBlank() -> "$base/$normalizedRemote"
+                    else -> "$base/live/studio/screen.mjpg"
+                }
+                sourceType.equals("YOUTUBE", true) && normalizedRemote.isNotBlank() -> normalizedRemote
+                normalizedRemote.startsWith("/") -> {
+                    val sep = if (normalizedRemote.contains("?")) "&" else "?"
+                    val withTok = if (normalizedRemote.contains("token=")) normalizedRemote else "$normalizedRemote${sep}token=${java.net.URLEncoder.encode(tok, "UTF-8")}"
+                    "$base$withTok"
+                }
+                localFilePath.isBlank() && normalizedRemote.isNotBlank() -> normalizedRemote
                 else -> LoungeApiClient.buildStreamUrl(base, contentType, contentId, tok)
             }
             val subUrl = if (subtitlePath.isNotBlank()) {
@@ -839,6 +850,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                             val icCfg = obj["iconConfig"]?.jsonPrimitive?.content?.let { json.decodeFromString<LoungeIconConfig>(it) } ?: _uiState.value.iconConfig
                             val fbCfg = obj["fallbackImages"]?.jsonPrimitive?.content?.let { json.decodeFromString<FallbackImagesConfig>(it) } ?: _uiState.value.fallbackImages
                             val stCfg = obj["studioOverlay"]?.jsonPrimitive?.content?.let { json.decodeFromString<LiveStudioOverlayConfig>(it) } ?: _uiState.value.studioOverlay
+                            val vcCfg = obj["viewerControl"]?.jsonPrimitive?.content?.let { json.decodeFromString<ViewerAppControlConfig>(it) } ?: _uiState.value.viewerControl
                             _uiState.value = _uiState.value.copy(
                                 identity = idCfg,
                                 loungeName = idCfg.loungeName,
@@ -848,13 +860,18 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                                 episodeDisplay = epDisp,
                                 iconConfig = icCfg,
                                 fallbackImages = fbCfg,
-                                studioOverlay = stCfg
+                                studioOverlay = stCfg,
+                                viewerControl = vcCfg
                             )
                         }
                     }
                     "studio_overlay_updated" -> {
                         val stCfg = runCatching { json.decodeFromString<LiveStudioOverlayConfig>(env.payloadJson) }.getOrNull() ?: return@openWebSocket
                         _uiState.value = _uiState.value.copy(studioOverlay = stCfg)
+                    }
+                    "viewer_control_updated" -> {
+                        val vcCfg = runCatching { json.decodeFromString<ViewerAppControlConfig>(env.payloadJson) }.getOrNull() ?: return@openWebSocket
+                        _uiState.value = _uiState.value.copy(viewerControl = vcCfg)
                     }
                     "force_disconnect" -> {
                         _uiState.value = _uiState.value.copy(

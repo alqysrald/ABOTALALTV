@@ -15,6 +15,7 @@ import com.example.data.model.LoungeIdentityConfig
 import com.example.data.model.OccasionThemeConfig
 import com.example.data.model.ServerRuntimeStatus
 import com.example.data.model.ServerSettingsConfig
+import com.example.data.model.ViewerAppControlConfig
 import com.example.data.repository.AbotalalRepository
 import com.example.media.ApkExtractedMetadata
 import com.example.media.ApkMetadataExtractor
@@ -157,6 +158,9 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
     val liveStudioOverlay: StateFlow<LiveStudioOverlayConfig> = repo.liveStudioOverlay
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LiveStudioOverlayConfig())
 
+    val viewerAppControl: StateFlow<ViewerAppControlConfig> = repo.viewerAppControl
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ViewerAppControlConfig())
+
     val screenBroadcastState: StateFlow<ScreenBroadcastState> = app.screenBroadcastManager.state
 
     val screenLatestFrame: StateFlow<ByteArray?> = app.screenBroadcastManager.latestFrame
@@ -190,6 +194,12 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
 
     private val _mikrotikTestResult = MutableStateFlow<MikroTikTestResult?>(null)
     val mikrotikTestResult: StateFlow<MikroTikTestResult?> = _mikrotikTestResult.asStateFlow()
+
+    private val _mikrotikRulesStatus = MutableStateFlow<com.example.mikrotik.MikroTikRulesStatus?>(null)
+    val mikrotikRulesStatus: StateFlow<com.example.mikrotik.MikroTikRulesStatus?> = _mikrotikRulesStatus.asStateFlow()
+
+    private val _mikrotikBusy = MutableStateFlow(false)
+    val mikrotikBusy: StateFlow<Boolean> = _mikrotikBusy.asStateFlow()
 
     private val _mikrotikClients = MutableStateFlow<List<MikroTikActiveClient>>(emptyList())
     val mikrotikClients: StateFlow<List<MikroTikActiveClient>> = _mikrotikClients.asStateFlow()
@@ -1063,29 +1073,45 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun saveViewerAppControl(config: ViewerAppControlConfig) {
+        viewModelScope.launch {
+            val stamped = config.copy(revision = System.currentTimeMillis())
+            repo.saveViewerAppControl(stamped)
+            server.pushViewerControlUpdate()
+            server.pushThemeUpdateToClients()
+            repo.logActivity("التحكم بتطبيق المستخدم", "تم حفظ وبث إعدادات تطبيق المشاهدين فوراً")
+            showToast("تم حفظ إعدادات تطبيق المستخدم وتحديث جميع الأجهزة فوراً!")
+        }
+    }
+
     fun saveLiveStudioOverlay(config: LiveStudioOverlayConfig, pushNow: Boolean = true) {
         viewModelScope.launch {
-            var updated = config
+            var updated = config.copy(studioRevision = System.currentTimeMillis())
             val liveCategories = repo.getCategoriesSnapshot()
             val liveCatId = liveCategories.firstOrNull { it.slug == "live_tv" }?.id
                 ?: liveCategories.firstOrNull { it.sectionType == "LIVE" }?.id
                 ?: liveCategories.firstOrNull()?.id
                 ?: 1L
-            val st = server.status.value
-            val studioStreamUrl = when (config.activeSourceType) {
-                "SCREEN" -> "${st.loungeUrl.ifBlank { "http://${st.localIp}:${st.port}" }}/live/studio/screen.mjpg"
-                "URL" -> config.activeSourceUrl.trim()
-                "LOCAL_VIDEO" -> if (config.activeSourceLocalPath.isNotBlank()) {
-                    "${st.loungeUrl.ifBlank { "http://${st.localIp}:${st.port}" }}/media/asset?path=${java.net.URLEncoder.encode(config.activeSourceLocalPath, "UTF-8")}"
+            val activeScheduled = updated.scheduleQueue.getOrNull(updated.activeScheduleIndex)?.takeIf { it.enabled }
+            val effectiveType = activeScheduled?.sourceType ?: updated.activeSourceType
+            val effectiveUrl = activeScheduled?.sourceUrl ?: updated.activeSourceUrl
+            val effectiveLocalPath = activeScheduled?.localPath ?: updated.activeSourceLocalPath
+            val effectiveTitle = activeScheduled?.title?.ifBlank { updated.studioTitle } ?: updated.studioTitle
+
+            val studioStreamUrl = when (effectiveType) {
+                "SCREEN" -> "/live/studio/screen.mjpg"
+                "URL" -> effectiveUrl.trim()
+                "LOCAL_VIDEO" -> if (effectiveLocalPath.isNotBlank()) {
+                    "/media/asset?path=${java.net.URLEncoder.encode(effectiveLocalPath, "UTF-8")}"
                 } else ""
-                "AUDIO" -> config.activeSourceUrl.trim().ifBlank {
-                    if (config.activeSourceLocalPath.isNotBlank()) {
-                        "${st.loungeUrl.ifBlank { "http://${st.localIp}:${st.port}" }}/media/asset?path=${java.net.URLEncoder.encode(config.activeSourceLocalPath, "UTF-8")}"
+                "AUDIO" -> effectiveUrl.trim().ifBlank {
+                    if (effectiveLocalPath.isNotBlank()) {
+                        "/media/asset?path=${java.net.URLEncoder.encode(effectiveLocalPath, "UTF-8")}"
                     } else ""
                 }
-                else -> config.activeSourceUrl.trim()
+                else -> effectiveUrl.trim()
             }
-            val detectedSourceType = when (config.activeSourceType) {
+            val detectedSourceType = when (effectiveType) {
                 "SCREEN" -> "STUDIO_MJPEG"
                 "LOCAL_VIDEO" -> "MP4"
                 "AUDIO" -> "AUDIO_STREAM"
@@ -1093,25 +1119,25 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
             }
 
             if (studioStreamUrl.isNotBlank()) {
-                val existingCh = if (config.studioChannelId > 0L) repo.getLiveChannelById(config.studioChannelId) else null
+                val existingCh = if (updated.studioChannelId > 0L) repo.getLiveChannelById(updated.studioChannelId) else null
                 val chEntity = (existingCh ?: LiveChannelEntity(
                     categoryId = liveCatId,
-                    name = config.studioTitle.ifBlank { "بث استوديو ABOTALAL TV" },
+                    name = effectiveTitle.ifBlank { "بث استوديو ABOTALAL TV" },
                     streamUrl = studioStreamUrl,
                     categoryGroup = "استوديو ABOTALAL",
                     qualityLabel = "LIVE"
                 )).copy(
-                    name = config.studioTitle.ifBlank { "بث استوديو ABOTALAL TV" },
-                    description = config.studioDescription,
+                    name = updated.studioTitle.ifBlank { effectiveTitle.ifBlank { "بث استوديو ABOTALAL TV" } },
+                    description = updated.studioDescription,
                     streamUrl = studioStreamUrl,
                     sourceType = detectedSourceType,
-                    logoPath = config.logoPath,
+                    logoPath = updated.logoPath,
                     isActive = true,
-                    isStreamingEnabled = config.isLiveOnAir,
-                    qualityLabel = if (config.activeSourceType == "SCREEN") "SCREEN LIVE" else "LIVE"
+                    isStreamingEnabled = updated.isLiveOnAir,
+                    qualityLabel = if (effectiveType == "SCREEN") "SCREEN LIVE" else "LIVE"
                 )
                 val chId = repo.saveLiveChannel(chEntity)
-                updated = config.copy(studioChannelId = chId)
+                updated = updated.copy(studioChannelId = chId)
             }
 
             repo.saveLiveStudioOverlay(updated)
@@ -1611,6 +1637,58 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
             }.onFailure { err ->
                 showToast(err.localizedMessage ?: "فشل تنفيذ القاعدة على الراوتر")
             }
+        }
+    }
+
+    fun inspectMikrotikRules(policy: ViewingPolicyEntity) {
+        viewModelScope.launch {
+            _mikrotikBusy.value = true
+            repo.saveViewingPolicy(policy)
+            val res = mikrotik.inspectAbotalalRules(policy)
+            _mikrotikRulesStatus.value = res
+            _mikrotikBusy.value = false
+            showToast(res.message)
+        }
+    }
+
+    fun activateAbotalalInMikrotik(
+        policy: ViewingPolicyEntity,
+        serverIp: String,
+        httpPort: Int,
+        includePortlessNat: Boolean,
+        includeDnsDomain: Boolean,
+        dnsDomain: String
+    ) {
+        viewModelScope.launch {
+            _mikrotikBusy.value = true
+            repo.saveViewingPolicy(policy)
+            val res = mikrotik.activateAbotalalInMikrotik(policy, serverIp, httpPort, includePortlessNat, includeDnsDomain, dnsDomain)
+            _mikrotikRulesStatus.value = res
+            _mikrotikBusy.value = false
+            repo.logActivity("تفعيل الاستراحة في MikroTik", res.message, level = if (res.success) "SECURITY" else "WARN")
+            showToast(res.message)
+        }
+    }
+
+    fun toggleMikrotikAbotalalRules(policy: ViewingPolicyEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            _mikrotikBusy.value = true
+            val res = mikrotik.setAbotalalRulesEnabled(policy, enabled)
+            _mikrotikRulesStatus.value = res
+            _mikrotikBusy.value = false
+            repo.logActivity("تعديل حالة قواعد MikroTik", res.message, level = "SECURITY")
+            showToast(res.message)
+        }
+    }
+
+    fun removeMikrotikAbotalalRules(policy: ViewingPolicyEntity) {
+        viewModelScope.launch {
+            _mikrotikBusy.value = true
+            val res = mikrotik.removeAllAbotalalRules(policy)
+            _mikrotikRulesStatus.value = res
+            _mikrotikBusy.value = false
+            repo.logActivity("حذف قواعد MikroTik", res.message, level = "SECURITY")
+            showToast(res.message)
         }
     }
 

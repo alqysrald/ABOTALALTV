@@ -38,6 +38,15 @@ data class MikroTikActiveClient(
     val uptime: String
 )
 
+data class MikroTikRulesStatus(
+    val success: Boolean,
+    val totalFound: Int = 0,
+    val activeCount: Int = 0,
+    val disabledCount: Int = 0,
+    val details: List<String> = emptyList(),
+    val message: String = ""
+)
+
 class MikroTikClient {
 
     private val httpClient = OkHttpClient.Builder()
@@ -138,6 +147,345 @@ class MikroTikClient {
                     "تمت إضافة $ipAddress إلى قائمة $listName عبر RouterOS API بنجاح"
                 }
             }
+        }
+    }
+
+    private fun ruleEndpoints(): List<Pair<String, String>> = listOf(
+        "/ip/hotspot/walled-garden/ip" to "Walled Garden IP",
+        "/ip/hotspot/walled-garden" to "Walled Garden Host",
+        "/ip/firewall/address-list" to "Address List",
+        "/ip/firewall/nat" to "NAT",
+        "/ip/dns/static" to "DNS Static",
+        "/ip/firewall/filter" to "Filter Bypass",
+        "/ip/firewall/mangle" to "Mangle",
+        "/queue/simple" to "Simple Queue"
+    )
+
+    private fun isAbotalalComment(comment: String, name: String = ""): Boolean {
+        return comment.contains("ABOTALAL", ignoreCase = true) || name.contains("ABOTALAL", ignoreCase = true)
+    }
+
+    suspend fun inspectAbotalalRules(policy: ViewingPolicyEntity): MikroTikRulesStatus = withContext(Dispatchers.IO) {
+        if (policy.mikrotikHost.isBlank()) {
+            return@withContext MikroTikRulesStatus(false, message = "يرجى إدخال عنوان IP الخاص براوتر MikroTik")
+        }
+        runCatching {
+            val details = mutableListOf<String>()
+            var active = 0
+            var disabled = 0
+            if (policy.mikrotikApiType == "REST") {
+                val scheme = if (policy.mikrotikUseTls) "https" else "http"
+                val auth = Credentials.basic(policy.mikrotikUsername, policy.mikrotikPassword)
+                for ((path, label) in ruleEndpoints()) {
+                    val req = Request.Builder()
+                        .url("$scheme://${policy.mikrotikHost}:${policy.mikrotikPort}/rest$path")
+                        .header("Authorization", auth)
+                        .get()
+                        .build()
+                    runCatching {
+                        httpClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use
+                            val arr = JSONArray(resp.body?.string().orEmpty())
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.getJSONObject(i)
+                                val c = obj.optString("comment")
+                                val n = obj.optString("name")
+                                if (isAbotalalComment(c, n)) {
+                                    val isDis = obj.optString("disabled") == "true"
+                                    if (isDis) disabled++ else active++
+                                    details.add("[$label] ${c.ifBlank { n }} • ${if (isDis) "موقوف" else "مفعّل"}")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                withBinarySession(policy) { session ->
+                    for ((path, label) in ruleEndpoints()) {
+                        val rows = runCatching { session.executeCommand(listOf("$path/print")) }.getOrDefault(emptyList())
+                        rows.forEach { r ->
+                            val c = r["comment"].orEmpty()
+                            val n = r["name"].orEmpty()
+                            if (isAbotalalComment(c, n)) {
+                                val isDis = r["disabled"] == "true"
+                                if (isDis) disabled++ else active++
+                                details.add("[$label] ${c.ifBlank { n }} • ${if (isDis) "موقوف" else "مفعّل"}")
+                            }
+                        }
+                    }
+                }
+            }
+            val total = active + disabled
+            MikroTikRulesStatus(
+                success = true,
+                totalFound = total,
+                activeCount = active,
+                disabledCount = disabled,
+                details = details,
+                message = if (total == 0) "لا توجد قواعد ABOTALAL مضافة حالياً في الراوتر"
+                else "تم العثور على $total قاعدة للاستراحة ($active مفعّلة / $disabled موقوفة)"
+            )
+        }.getOrElse { e ->
+            MikroTikRulesStatus(false, message = "فشل فحص القواعد: ${e.localizedMessage ?: "خطأ في الاتصال بالراوتر"}")
+        }
+    }
+
+    suspend fun activateAbotalalInMikrotik(
+        policy: ViewingPolicyEntity,
+        serverIp: String,
+        httpPort: Int,
+        includePortlessNat: Boolean = true,
+        includeDnsDomain: Boolean = true,
+        dnsDomain: String = "abotalal.tv"
+    ): MikroTikRulesStatus = withContext(Dispatchers.IO) {
+        val cleanIp = serverIp.trim()
+        val cleanDomain = dnsDomain.trim().ifBlank { "abotalal.tv" }
+        val listName = policy.mikrotikFreeAddressList.ifBlank { "ABOTALAL_FREE" }
+        if (policy.mikrotikHost.isBlank() || cleanIp.isBlank()) {
+            return@withContext MikroTikRulesStatus(false, message = "يرجى إدخال عنوان الراوتر وعنوان IP الخاص بالاستراحة")
+        }
+        runCatching {
+            // Remove previous ABOTALAL rules first to prevent duplicates
+            removeAllAbotalalRules(policy)
+            val log = mutableListOf<String>()
+            val ruleItems = buildList {
+                add("/ip/hotspot/walled-garden/ip" to mapOf(
+                    "action" to "accept", "dst-address" to cleanIp, "dst-port" to httpPort.toString(),
+                    "protocol" to "tcp", "comment" to "ABOTALAL_TV_FREE_MAIN"
+                ))
+                add("/ip/hotspot/walled-garden/ip" to mapOf(
+                    "action" to "accept", "dst-address" to cleanIp, "dst-port" to "80",
+                    "protocol" to "tcp", "comment" to "ABOTALAL_TV_FREE_80"
+                ))
+                if (includeDnsDomain) {
+                    add("/ip/hotspot/walled-garden" to mapOf(
+                        "action" to "allow", "dst-host" to cleanDomain, "comment" to "ABOTALAL_TV_DOMAIN"
+                    ))
+                    add("/ip/dns/static" to mapOf(
+                        "name" to cleanDomain, "address" to cleanIp, "comment" to "ABOTALAL_TV_LOCAL_DNS"
+                    ))
+                }
+                add("/ip/firewall/address-list" to mapOf(
+                    "list" to listName, "address" to cleanIp, "comment" to "ABOTALAL_SERVER"
+                ))
+                if (includePortlessNat && httpPort != 80) {
+                    add("/ip/firewall/nat" to mapOf(
+                        "chain" to "dstnat", "dst-address" to cleanIp, "protocol" to "tcp",
+                        "dst-port" to "80", "action" to "dst-nat", "to-addresses" to cleanIp,
+                        "to-ports" to httpPort.toString(), "comment" to "ABOTALAL_PORTLESS_80_TO_$httpPort"
+                    ))
+                }
+                add("/ip/firewall/mangle" to mapOf(
+                    "chain" to "prerouting", "dst-address" to cleanIp, "protocol" to "tcp",
+                    "dst-port" to httpPort.toString(), "action" to "mark-packet",
+                    "new-packet-mark" to "abotalal_pkt", "passthrough" to "yes", "comment" to "ABOTALAL_IN"
+                ))
+                add("/ip/firewall/mangle" to mapOf(
+                    "chain" to "postrouting", "src-address" to cleanIp, "protocol" to "tcp",
+                    "src-port" to httpPort.toString(), "action" to "mark-packet",
+                    "new-packet-mark" to "abotalal_pkt", "passthrough" to "yes", "comment" to "ABOTALAL_OUT"
+                ))
+                add("/queue/simple" to mapOf(
+                    "name" to "ABOTALAL_TV_UNLIMITED", "target" to "0.0.0.0/0",
+                    "packet-marks" to "abotalal_pkt", "max-limit" to "500M/500M",
+                    "comment" to "ABOTALAL Local Bypass"
+                ))
+            }
+
+            if (policy.mikrotikApiType == "REST") {
+                val scheme = if (policy.mikrotikUseTls) "https" else "http"
+                val auth = Credentials.basic(policy.mikrotikUsername, policy.mikrotikPassword)
+                for ((path, props) in ruleItems) {
+                    val body = JSONObject(props).toString().toRequestBody("application/json".toMediaType())
+                    val req = Request.Builder()
+                        .url("$scheme://${policy.mikrotikHost}:${policy.mikrotikPort}/rest$path")
+                        .header("Authorization", auth)
+                        .put(body)
+                        .build()
+                    runCatching {
+                        httpClient.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) {
+                                log.add("✓ تمت إضافة ${props["comment"]}")
+                            } else {
+                                log.add("⚠ ${props["comment"]}: HTTP ${resp.code}")
+                            }
+                        }
+                    }.onFailure { err ->
+                        log.add("✕ ${props["comment"]}: ${err.localizedMessage}")
+                    }
+                }
+            } else {
+                withBinarySession(policy) { session ->
+                    for ((path, props) in ruleItems) {
+                        val words = mutableListOf("$path/add")
+                        props.forEach { (k, v) -> words.add("=$k=$v") }
+                        runCatching {
+                            session.executeCommand(words)
+                            log.add("✓ تمت إضافة ${props["comment"]}")
+                        }.onFailure { err ->
+                            log.add("⚠ ${props["comment"]}: ${err.localizedMessage}")
+                        }
+                    }
+                }
+            }
+            val added = log.count { it.startsWith("✓") }
+            MikroTikRulesStatus(
+                success = added > 0,
+                totalFound = added,
+                activeCount = added,
+                details = log,
+                message = if (added > 0) "تم تفعيل الاستراحة في MikroTik وإضافة $added قاعدة مباشرة بنجاح!"
+                else "تعذر إضافة القواعد — تحقق من صلاحية write/full لحساب API"
+            )
+        }.getOrElse { e ->
+            MikroTikRulesStatus(false, message = "فشل تفعيل الاستراحة في MikroTik: ${e.localizedMessage ?: "خطأ اتصال"}")
+        }
+    }
+
+    suspend fun setAbotalalRulesEnabled(policy: ViewingPolicyEntity, enabled: Boolean): MikroTikRulesStatus =
+        withContext(Dispatchers.IO) {
+            if (policy.mikrotikHost.isBlank()) {
+                return@withContext MikroTikRulesStatus(false, message = "يرجى إدخال عنوان الراوتر أولاً")
+            }
+            runCatching {
+                var changed = 0
+                val log = mutableListOf<String>()
+                val targetDisabled = (!enabled).toString()
+                if (policy.mikrotikApiType == "REST") {
+                    val scheme = if (policy.mikrotikUseTls) "https" else "http"
+                    val auth = Credentials.basic(policy.mikrotikUsername, policy.mikrotikPassword)
+                    for ((path, label) in ruleEndpoints()) {
+                        val getReq = Request.Builder()
+                            .url("$scheme://${policy.mikrotikHost}:${policy.mikrotikPort}/rest$path")
+                            .header("Authorization", auth).get().build()
+                        runCatching {
+                            httpClient.newCall(getReq).execute().use { resp ->
+                                if (!resp.isSuccessful) return@use
+                                val arr = JSONArray(resp.body?.string().orEmpty())
+                                for (i in 0 until arr.length()) {
+                                    val obj = arr.getJSONObject(i)
+                                    val c = obj.optString("comment")
+                                    val n = obj.optString("name")
+                                    val id = obj.optString(".id")
+                                    if (id.isNotBlank() && isAbotalalComment(c, n)) {
+                                        val patchBody = JSONObject().put("disabled", targetDisabled).toString()
+                                            .toRequestBody("application/json".toMediaType())
+                                        val patchReq = Request.Builder()
+                                            .url("$scheme://${policy.mikrotikHost}:${policy.mikrotikPort}/rest$path/$id")
+                                            .header("Authorization", auth).patch(patchBody).build()
+                                        runCatching {
+                                            httpClient.newCall(patchReq).execute().use { pr ->
+                                                if (pr.isSuccessful) {
+                                                    changed++
+                                                    log.add("✓ [$label] ${c.ifBlank { n }} ← ${if (enabled) "مفعّل" else "موقوف"}")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    withBinarySession(policy) { session ->
+                        for ((path, label) in ruleEndpoints()) {
+                            val rows = runCatching { session.executeCommand(listOf("$path/print")) }.getOrDefault(emptyList())
+                            rows.forEach { r ->
+                                val id = r[".id"].orEmpty()
+                                val c = r["comment"].orEmpty()
+                                val n = r["name"].orEmpty()
+                                if (id.isNotBlank() && isAbotalalComment(c, n)) {
+                                    runCatching {
+                                        session.executeCommand(listOf("$path/set", "=.id=$id", "=disabled=$targetDisabled"))
+                                        changed++
+                                        log.add("✓ [$label] ${c.ifBlank { n }} ← ${if (enabled) "مفعّل" else "موقوف"}")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                MikroTikRulesStatus(
+                    success = true,
+                    totalFound = changed,
+                    activeCount = if (enabled) changed else 0,
+                    disabledCount = if (enabled) 0 else changed,
+                    details = log,
+                    message = if (enabled) "تم تفعيل $changed قاعدة في MikroTik" else "تم إيقاف $changed قاعدة مؤقتاً في MikroTik"
+                )
+            }.getOrElse { e ->
+                MikroTikRulesStatus(false, message = "فشل تعديل حالة القواعد: ${e.localizedMessage ?: "خطأ اتصال"}")
+            }
+        }
+
+    suspend fun removeAllAbotalalRules(policy: ViewingPolicyEntity): MikroTikRulesStatus = withContext(Dispatchers.IO) {
+        if (policy.mikrotikHost.isBlank()) {
+            return@withContext MikroTikRulesStatus(false, message = "يرجى إدخال عنوان الراوتر أولاً")
+        }
+        runCatching {
+            var deleted = 0
+            val log = mutableListOf<String>()
+            if (policy.mikrotikApiType == "REST") {
+                val scheme = if (policy.mikrotikUseTls) "https" else "http"
+                val auth = Credentials.basic(policy.mikrotikUsername, policy.mikrotikPassword)
+                for ((path, label) in ruleEndpoints()) {
+                    val getReq = Request.Builder()
+                        .url("$scheme://${policy.mikrotikHost}:${policy.mikrotikPort}/rest$path")
+                        .header("Authorization", auth).get().build()
+                    runCatching {
+                        httpClient.newCall(getReq).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use
+                            val arr = JSONArray(resp.body?.string().orEmpty())
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.getJSONObject(i)
+                                val c = obj.optString("comment")
+                                val n = obj.optString("name")
+                                val id = obj.optString(".id")
+                                if (id.isNotBlank() && isAbotalalComment(c, n)) {
+                                    val delReq = Request.Builder()
+                                        .url("$scheme://${policy.mikrotikHost}:${policy.mikrotikPort}/rest$path/$id")
+                                        .header("Authorization", auth).delete().build()
+                                    runCatching {
+                                        httpClient.newCall(delReq).execute().use { dr ->
+                                            if (dr.isSuccessful) {
+                                                deleted++
+                                                log.add("✓ تم حذف [$label] ${c.ifBlank { n }}")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                withBinarySession(policy) { session ->
+                    for ((path, label) in ruleEndpoints()) {
+                        val rows = runCatching { session.executeCommand(listOf("$path/print")) }.getOrDefault(emptyList())
+                        rows.forEach { r ->
+                            val id = r[".id"].orEmpty()
+                            val c = r["comment"].orEmpty()
+                            val n = r["name"].orEmpty()
+                            if (id.isNotBlank() && isAbotalalComment(c, n)) {
+                                runCatching {
+                                    session.executeCommand(listOf("$path/remove", "=.id=$id"))
+                                    deleted++
+                                    log.add("✓ تم حذف [$label] ${c.ifBlank { n }}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            MikroTikRulesStatus(
+                success = true,
+                totalFound = 0,
+                details = log,
+                message = if (deleted > 0) "تم حذف $deleted قاعدة خاصة بـ ABOTALAL من MikroTik بنجاح"
+                else "لم يتم العثور على قواعد لحذفها"
+            )
+        }.getOrElse { e ->
+            MikroTikRulesStatus(false, message = "فشل حذف القواعد: ${e.localizedMessage ?: "خطأ اتصال"}")
         }
     }
 

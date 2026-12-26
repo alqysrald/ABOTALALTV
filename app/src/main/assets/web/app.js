@@ -438,24 +438,36 @@ function renderHome() {
     `;
   }
 
+  const vc = state.bootstrap?.viewerControl || {};
+  const vcSections = Array.isArray(vc.sections) ? vc.sections : [];
+  const defaultLimit = Math.max(1, Math.min(50, vc.defaultHomeItemsPerSection || 10));
+  const findSecCtrl = (slug) => vcSections.find(s => s.slug === slug) || null;
+
   const recentEps = cat.recentEpisodes || [];
-  if (cat.newEpisodesEnabled && recentEps.length > 0) {
+  const epSecCtrl = findSecCtrl("new_episodes");
+  const epLimit = epSecCtrl ? Math.max(1, Math.min(50, epSecCtrl.homeItemLimit || defaultLimit)) : defaultLimit;
+  if (cat.newEpisodesEnabled && recentEps.length > 0 && (!epSecCtrl || epSecCtrl.isVisibleOnHome !== false)) {
     html += `
       <div class="section-block">
         <div class="section-head">
-          <h2>✨ الحلقات الجديدة المضافة</h2>
+          <h2>✨ ${escapeHtml((epSecCtrl && epSecCtrl.customTitle) || "الحلقات الجديدة المضافة")}</h2>
           <button class="pill-btn accent" onclick="openNewEpisodesPage()">المزيد (${recentEps.length}) ⬅</button>
         </div>
         <div class="${episodeContainerClass()}">
-          ${recentEps.slice(0, 12).map(dto => renderRecentEpisodeCard(dto)).join("")}
+          ${recentEps.slice(0, epLimit).map(dto => renderRecentEpisodeCard(dto)).join("")}
         </div>
       </div>
     `;
   }
 
-  // Order Categories per identity.homeFeaturedMode
+  // Order Categories per viewerControl or identity.homeFeaturedMode
   const feat = identity.homeFeaturedMode || "ALL_RECENT";
   const orderedCats = [...(cat.categories || [])].sort((a, b) => {
+    const ca = findSecCtrl(a.slug);
+    const cb = findSecCtrl(b.slug);
+    if (ca || cb) {
+      return (ca ? ca.sortOrder : (a.sortOrder || 0)) - (cb ? cb.sortOrder : (b.sortOrder || 0));
+    }
     const score = (c) => {
       if (feat === "SERIES_FIRST" && c.sectionType === "SERIES") return -100;
       if (feat === "MOVIES_FIRST" && c.sectionType === "MOVIES") return -100;
@@ -467,6 +479,10 @@ function renderHome() {
 
   for (const c of orderedCats) {
     if (c.sectionType === "EPISODES") continue;
+    const sc = findSecCtrl(c.slug);
+    if (sc && sc.isVisibleOnHome === false) continue;
+    const limit = sc ? Math.max(1, Math.min(50, sc.homeItemLimit || defaultLimit)) : defaultLimit;
+    const titleText = (sc && sc.customTitle) || c.title;
     const items = getItemsForCategory(c);
     if (items.length === 0) continue;
 
@@ -474,24 +490,24 @@ function renderHome() {
       html += `
         <div class="section-block">
           <div class="section-head">
-            <h2>📱 ${escapeHtml(c.title)}</h2>
+            <h2>📱 ${escapeHtml(titleText)}</h2>
             <button class="pill-btn gold" onclick="selectCategory(${c.id})">دخول المتجر (${items.length})</button>
           </div>
           <div class="store-grid">
-            ${items.slice(0, 6).map(renderAppStoreCard).join("")}
+            ${items.slice(0, limit).map(renderAppStoreCard).join("")}
           </div>
         </div>
       `;
     } else {
-      const containerClass = (c.displayStyle === "CAROUSEL") ? "media-row" : "media-grid";
+      const containerClass = (sc && sc.layoutStyle === "HORIZONTAL") || c.displayStyle === "CAROUSEL" ? "media-row" : "media-grid";
       html += `
         <div class="section-block">
           <div class="section-head">
-            <h2>${categoryEmoji(c)} ${escapeHtml(c.title)}</h2>
+            <h2>${categoryEmoji(c)} ${escapeHtml(titleText)}</h2>
             <button class="pill-btn" onclick="selectCategory(${c.id})">عرض الكل (${items.length})</button>
           </div>
           <div class="${containerClass}">
-            ${items.slice(0, 10).map(it => renderContentCard(c.sectionType, it, c.displayStyle === "WIDE")).join("")}
+            ${items.slice(0, limit).map(it => renderContentCard(c.sectionType, it, c.displayStyle === "WIDE")).join("")}
           </div>
         </div>
       `;
@@ -1529,6 +1545,7 @@ function connectWebSocket() {
         const iconConfig = data.iconConfig ? JSON.parse(data.iconConfig) : state.bootstrap.iconConfig;
         const fallbackImages = data.fallbackImages ? JSON.parse(data.fallbackImages) : state.bootstrap.fallbackImages;
         const studioOverlay = data.studioOverlay ? JSON.parse(data.studioOverlay) : state.bootstrap.studioOverlay;
+        const viewerControl = data.viewerControl ? JSON.parse(data.viewerControl) : state.bootstrap.viewerControl;
 
         state.bootstrap.identity = identity;
         state.bootstrap.occasion = occasion;
@@ -1538,6 +1555,7 @@ function connectWebSocket() {
         state.bootstrap.iconConfig = iconConfig;
         state.bootstrap.fallbackImages = fallbackImages;
         state.bootstrap.studioOverlay = studioOverlay;
+        state.bootstrap.viewerControl = viewerControl;
 
         applyIdentityAndTheme(identity, occasion, iconConfig, episodeDisplay);
         updateLiveStudioOverlayDom(studioOverlay);
@@ -1548,6 +1566,10 @@ function connectWebSocket() {
         const studioOverlay = JSON.parse(env.payloadJson);
         if (state.bootstrap) state.bootstrap.studioOverlay = studioOverlay;
         updateLiveStudioOverlayDom(studioOverlay);
+      } else if (env.type === "viewer_control_updated") {
+        const viewerControl = JSON.parse(env.payloadJson);
+        if (state.bootstrap) state.bootstrap.viewerControl = viewerControl;
+        if (!document.getElementById("home-view").classList.contains("hidden")) renderHome();
       } else if (env.type === "force_disconnect") {
         showBlocked(env.payloadJson || "تم إنهاء جلستك من قبل الإدارة.");
       }

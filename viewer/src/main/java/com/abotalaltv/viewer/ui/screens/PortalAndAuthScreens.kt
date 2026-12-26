@@ -459,8 +459,9 @@ fun WelcomePortalScreen(
 
                 Spacer(Modifier.height(16.dp))
 
+                val vc = uiState.viewerControl
                 Text(
-                    text = uiState.identity.loungeName.ifBlank { uiState.loungeName },
+                    text = vc.portalWelcomeTitle.ifBlank { uiState.identity.loungeName.ifBlank { uiState.loungeName } },
                     style = MaterialTheme.typography.displayMedium,
                     color = CrispWhite,
                     fontWeight = FontWeight.Black,
@@ -468,7 +469,7 @@ fun WelcomePortalScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = uiState.identity.welcomePhrase.ifBlank { "أهلاً بكم في استراحة ABOTALAL TV" },
+                    text = vc.portalWelcomeSubtitle.ifBlank { uiState.identity.welcomePhrase.ifBlank { "أهلاً بكم في استراحة ABOTALAL TV" } },
                     style = MaterialTheme.typography.bodyMedium,
                     color = RoyalGoldBright,
                     textAlign = TextAlign.Center
@@ -485,43 +486,57 @@ fun WelcomePortalScreen(
 
                 Spacer(Modifier.height(26.dp))
 
-                // Button 1: الدخول إلى الاستراحة
-                LuxuryPortalButton(
-                    title = "الدخول إلى الاستراحة",
-                    subtitle = "تصفح المسلسلات والأفلام والبث المباشر والمكتبة",
-                    icon = Icons.Default.LiveTv,
-                    gradient = Brush.horizontalGradient(listOf(RoyalBlueDeep, RoyalBlueBright)),
-                    borderColor = RoyalGoldBright,
-                    tag = "portal_enter_lounge_btn",
-                    onClick = onEnterLounge
-                )
+                val orderedKeys = remember(vc.portalButtonOrder) {
+                    val base = vc.portalButtonOrder.filter { it in listOf("ENTER", "LOGIN", "REGISTER") }
+                    val missing = listOf("ENTER", "LOGIN", "REGISTER").filterNot { it in base }
+                    base + missing
+                }
 
-                Spacer(Modifier.height(14.dp))
-
-                // Button 2: دخول المشتركين
-                LuxuryPortalButton(
-                    title = "دخول المشتركين",
-                    subtitle = "تسجيل الدخول برقم الهاتف وكلمة المرور",
-                    icon = Icons.AutoMirrored.Filled.Login,
-                    gradient = Brush.horizontalGradient(listOf(CinemaRedDeep, CinemaRed)),
-                    borderColor = CrispWhite.copy(alpha = 0.55f),
-                    tag = "portal_subscriber_login_btn",
-                    onClick = onOpenLogin
-                )
-
-                Spacer(Modifier.height(14.dp))
-
-                // Button 3: الاشتراك في الاستراحة
-                LuxuryPortalButton(
-                    title = "الاشتراك في الاستراحة",
-                    subtitle = "إرسال طلب اشتراك جديد للإدارة وتفعيل الصلاحيات",
-                    icon = Icons.Default.WorkspacePremium,
-                    gradient = Brush.horizontalGradient(listOf(DeepNavyCard, DeepNavyElevated)),
-                    borderColor = RoyalGold,
-                    iconTint = RoyalGoldBright,
-                    tag = "portal_subscribe_btn",
-                    onClick = onOpenSubscribe
-                )
+                orderedKeys.forEachIndexed { idx, key ->
+                    val rendered = when (key) {
+                        "ENTER" -> if (vc.showEnterLoungeBtn) {
+                            LuxuryPortalButton(
+                                title = vc.enterLoungeBtnLabel.ifBlank { "الدخول إلى الاستراحة" },
+                                subtitle = "تصفح المسلسلات والأفلام والبث المباشر والمكتبة",
+                                icon = Icons.Default.LiveTv,
+                                gradient = Brush.horizontalGradient(listOf(RoyalBlueDeep, RoyalBlueBright)),
+                                borderColor = RoyalGoldBright,
+                                tag = "portal_enter_lounge_btn",
+                                onClick = onEnterLounge
+                            )
+                            true
+                        } else false
+                        "LOGIN" -> if (vc.showLoginBtn) {
+                            LuxuryPortalButton(
+                                title = vc.loginBtnLabel.ifBlank { "دخول المشتركين" },
+                                subtitle = "تسجيل الدخول برقم الهاتف وكلمة المرور",
+                                icon = Icons.AutoMirrored.Filled.Login,
+                                gradient = Brush.horizontalGradient(listOf(CinemaRedDeep, CinemaRed)),
+                                borderColor = CrispWhite.copy(alpha = 0.55f),
+                                tag = "portal_subscriber_login_btn",
+                                onClick = onOpenLogin
+                            )
+                            true
+                        } else false
+                        "REGISTER" -> if (vc.showRegisterBtn) {
+                            LuxuryPortalButton(
+                                title = vc.registerBtnLabel.ifBlank { "الاشتراك في الاستراحة" },
+                                subtitle = "إرسال طلب اشتراك جديد للإدارة وتفعيل الصلاحيات",
+                                icon = Icons.Default.WorkspacePremium,
+                                gradient = Brush.horizontalGradient(listOf(DeepNavyCard, DeepNavyElevated)),
+                                borderColor = RoyalGold,
+                                iconTint = RoyalGoldBright,
+                                tag = "portal_subscribe_btn",
+                                onClick = onOpenSubscribe
+                            )
+                            true
+                        } else false
+                        else -> false
+                    }
+                    if (rendered && idx < orderedKeys.lastIndex) {
+                        Spacer(Modifier.height(14.dp))
+                    }
+                }
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

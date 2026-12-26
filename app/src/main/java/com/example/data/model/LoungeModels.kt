@@ -77,6 +77,17 @@ data class FallbackImagesConfig(
 )
 
 @Serializable
+data class StudioScheduleItem(
+    val id: String = "",
+    val title: String = "",
+    val sourceType: String = "LOCAL_VIDEO", // SCREEN, URL, LOCAL_VIDEO, AUDIO
+    val sourceUrl: String = "",
+    val localPath: String = "",
+    val durationSec: Int = 0, // 0 = play full / stay until manual next
+    val enabled: Boolean = true
+)
+
+@Serializable
 data class LiveStudioOverlayConfig(
     val studioChannelId: Long = 0L,
     val studioTitle: String = "بث استوديو ABOTALAL TV المباشر",
@@ -100,7 +111,7 @@ data class LiveStudioOverlayConfig(
     val tickerTextColorHex: String = "#FFFFFF",
     val tickerAccentColorHex: String = "#DC2626",
     val tickerSpeedPxPerSec: Int = 70,
-    val tickerDirection: String = "RTL", // RTL, LTR
+    val tickerDirection: String = "RTL", // RTL (يمين ← يسار), LTR (يسار → يمين)
     val tickerPosition: String = "BOTTOM", // BOTTOM, TOP, FLOATING_BOTTOM
     val tickerFontSizeSp: Int = 14,
     val tickerFontWeight: String = "BOLD", // NORMAL, MEDIUM, BOLD
@@ -122,7 +133,61 @@ data class LiveStudioOverlayConfig(
     val overlayMediaPath: String = "",
     val overlayMediaVolume: Float = 0.7f,
     val overlayMediaPosition: String = "BOTTOM_LEFT", // TOP_RIGHT, TOP_LEFT, BOTTOM_RIGHT, BOTTOM_LEFT
-    val overlayMediaSizeDp: Int = 120
+    val overlayMediaSizeDp: Int = 120,
+    // Schedule Queue
+    val scheduleQueue: List<StudioScheduleItem> = emptyList(),
+    val activeScheduleIndex: Int = -1,
+    val scheduleAutoAdvance: Boolean = true,
+    val scheduleLoopEnabled: Boolean = true,
+    val studioRevision: Long = 0L
+)
+
+@Serializable
+data class ViewerSectionControlConfig(
+    val slug: String = "",
+    val customTitle: String = "",
+    val isVisibleOnHome: Boolean = true,
+    val isVisibleInDirectory: Boolean = true,
+    val homeItemLimit: Int = 10,
+    val layoutStyle: String = "HORIZONTAL", // HORIZONTAL, GRID, VERTICAL
+    val sortOrder: Int = 0
+)
+
+@Serializable
+data class ViewerAppControlConfig(
+    // Welcome Portal
+    val portalWelcomeTitle: String = "أهلاً بكم في استراحة ABOTALAL TV",
+    val portalWelcomeSubtitle: String = "منصة ترفيهية محلية فائقة الجودة عبر شبكة Wi-Fi",
+    val showEnterLoungeBtn: Boolean = true,
+    val enterLoungeBtnLabel: String = "الدخول إلى الاستراحة",
+    val showLoginBtn: Boolean = true,
+    val loginBtnLabel: String = "دخول المشتركين",
+    val showRegisterBtn: Boolean = true,
+    val registerBtnLabel: String = "الاشتراك في الاستراحة",
+    val portalButtonOrder: List<String> = listOf("ENTER", "LOGIN", "REGISTER"),
+    // Global UI Controls
+    val showSearchButton: Boolean = true,
+    val showNotificationsButton: Boolean = true,
+    val showFavoritesButton: Boolean = true,
+    val showDownloadButtons: Boolean = true,
+    val showShareButtons: Boolean = true,
+    val showHeroSliderOnHome: Boolean = true,
+    val showCategoriesBarOnHome: Boolean = true,
+    val showLiveBadgeOnHome: Boolean = true,
+    val showRatingsOnCards: Boolean = true,
+    val showBadgesOnCards: Boolean = true,
+    val compactHomeCards: Boolean = false,
+    // Permissions
+    val allowGuestWatch: Boolean = true,
+    val allowGuestDownload: Boolean = true,
+    // Announcement Bar
+    val showAnnouncementBar: Boolean = false,
+    val announcementBarText: String = "",
+    val announcementBarColorHex: String = "#DC2626",
+    // Home Sections & Item Counts (Home ONLY, not inside category page)
+    val defaultHomeItemsPerSection: Int = 10,
+    val sections: List<ViewerSectionControlConfig> = emptyList(),
+    val revision: Long = 0L
 )
 
 @Serializable

@@ -310,13 +310,24 @@ fun PolicyAndMikrotikScreen(
     onSavePolicy: (ViewingPolicyEntity) -> Unit,
     onTestMikrotik: (ViewingPolicyEntity) -> Unit,
     onPushRule: (ViewingPolicyEntity, String, String, String) -> Unit,
+    rulesStatus: com.example.mikrotik.MikroTikRulesStatus? = null,
+    mikrotikBusy: Boolean = false,
+    onInspectRules: (ViewingPolicyEntity) -> Unit = {},
+    onActivateAbotalal: (ViewingPolicyEntity, String, Int, Boolean, Boolean, String) -> Unit = { _, _, _, _, _, _ -> },
+    onToggleRulesEnabled: (ViewingPolicyEntity, Boolean) -> Unit = { _, _ -> },
+    onRemoveAllRules: (ViewingPolicyEntity) -> Unit = {},
     onBack: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     var cfg by remember(policy) { mutableStateOf(policy) }
     var ruleIp by remember { mutableStateOf("") }
     var showConfirmPush by remember { mutableStateOf(false) }
+    var showConfirmActivate by remember { mutableStateOf(false) }
+    var showConfirmRemoveAll by remember { mutableStateOf(false) }
     var guideRosVersion by remember { mutableStateOf("v7") }
+    var activateIncludeNat by remember { mutableStateOf(true) }
+    var activateIncludeDns by remember { mutableStateOf(true) }
+    var activateDnsDomain by remember { mutableStateOf("abotalal.tv") }
 
     val freeCats = remember(cfg) {
         runCatching { Json.decodeFromString<List<Long>>(cfg.freeCategoryIdsJson) }.getOrDefault(emptyList()).toMutableStateList()
@@ -445,6 +456,95 @@ fun PolicyAndMikrotikScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(value = ruleIp, onValueChange = { ruleIp = it }, label = { Text("IP لإضافته لقائمة المجاني") }, colors = abotalalDarkFieldColors(), modifier = Modifier.weight(1f))
                         OutlinedButton(onClick = { if (ruleIp.isNotBlank()) showConfirmPush = true }) { Text("إضافة قاعدة", color = CrispWhite) }
+                    }
+                }
+
+                // Direct One-Click MikroTik Activation & Full Rules Control
+                CinemaCard(modifier = Modifier.fillMaxWidth(), borderColor = EmeraldSuccess.copy(alpha = 0.7f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("التفعيل والتحكم المباشر في MikroTik", style = MaterialTheme.typography.titleMedium, color = EmeraldBright, fontWeight = FontWeight.Black)
+                        if (mikrotikBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = RoyalGoldBright, strokeWidth = 2.dp)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "أضف قواعد الاستراحة (Walled Garden + Address List + DNS + NAT + Queue) مباشرة إلى الراوتر من داخل التطبيق، أو أوقفها مؤقتاً أو احذفها بالكامل.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SoftSilver
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = activateDnsDomain,
+                        onValueChange = { activateDnsDomain = it },
+                        label = { Text("اسم النطاق المحلي (DNS Static)") },
+                        singleLine = true,
+                        colors = abotalalDarkFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("إضافة NAT 80 ← $livePort (دخول بدون بورت)", color = CrispWhite, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(checked = activateIncludeNat, onCheckedChange = { activateIncludeNat = it })
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("إضافة نطاق DNS محلي ($activateDnsDomain)", color = CrispWhite, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(checked = activateIncludeDns, onCheckedChange = { activateIncludeDns = it })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { showConfirmActivate = true },
+                        enabled = !mikrotikBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.Default.RocketLaunch, contentDescription = null, tint = DeepNavyVoid)
+                        Spacer(Modifier.width(6.dp))
+                        Text("تفعيل وإضافة قواعد الاستراحة مباشرة", color = DeepNavyVoid, fontWeight = FontWeight.Black)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { onInspectRules(cfg) },
+                            enabled = !mikrotikBusy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("فحص القواعد", color = RoyalGoldBright) }
+                        OutlinedButton(
+                            onClick = { onToggleRulesEnabled(cfg, false) },
+                            enabled = !mikrotikBusy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("إيقاف مؤقت", color = AmberWarning) }
+                        OutlinedButton(
+                            onClick = { onToggleRulesEnabled(cfg, true) },
+                            enabled = !mikrotikBusy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("إعادة تفعيل", color = EmeraldBright) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { showConfirmRemoveAll = true },
+                        enabled = !mikrotikBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.DeleteForever, contentDescription = null, tint = CinemaRedSoft)
+                        Spacer(Modifier.width(6.dp))
+                        Text("حذف جميع قواعد ABOTALAL من الراوتر", color = CinemaRedSoft, fontWeight = FontWeight.Bold)
+                    }
+
+                    if (rulesStatus != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(color = DeepNavyVoid, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    rulesStatus.message,
+                                    color = if (rulesStatus.success) EmeraldBright else CinemaRedSoft,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Black
+                                )
+                                rulesStatus.details.take(16).forEach { line ->
+                                    Text(line, color = SoftSilver, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -609,6 +709,51 @@ add max-limit=500M/500M name="ABOTALAL_TV_FREE_QUEUE" packet-marks=abotalal_pkt 
                 }) { Text("نعم، نفّذ الآن") }
             },
             dismissButton = { TextButton(onClick = { showConfirmPush = false }) { Text("إلغاء") } }
+        )
+    }
+
+    if (showConfirmActivate) {
+        val targetIp = liveHostIp.ifBlank { "192.168.88.10" }
+        AlertDialog(
+            onDismissRequest = { showConfirmActivate = false },
+            containerColor = DeepNavyCard,
+            titleContentColor = EmeraldBright,
+            textContentColor = SoftSilver,
+            title = { Text("تأكيد تفعيل الاستراحة في MikroTik") },
+            text = {
+                Text("سيتم الاتصال براوتر ${cfg.mikrotikHost}:${cfg.mikrotikPort} وإضافة قواعد ABOTALAL TV الكاملة لخادم الاستراحة ($targetIp:$livePort) بعد تنظيف أي قواعد مكررة سابقة. هل تريد المتابعة؟")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onActivateAbotalal(cfg, targetIp, livePort, activateIncludeNat, activateIncludeDns, activateDnsDomain)
+                        showConfirmActivate = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess)
+                ) { Text("تفعيل الآن", color = DeepNavyVoid, fontWeight = FontWeight.Black) }
+            },
+            dismissButton = { TextButton(onClick = { showConfirmActivate = false }) { Text("إلغاء") } }
+        )
+    }
+
+    if (showConfirmRemoveAll) {
+        AlertDialog(
+            onDismissRequest = { showConfirmRemoveAll = false },
+            containerColor = DeepNavyCard,
+            titleContentColor = CinemaRedSoft,
+            textContentColor = SoftSilver,
+            title = { Text("تأكيد حذف جميع قواعد الاستراحة") },
+            text = { Text("سيتم حذف كل القواعد التي تحمل الوسم ABOTALAL من راوتر ${cfg.mikrotikHost}. هل أنت متأكد؟") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveAllRules(cfg)
+                        showConfirmRemoveAll = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinemaRed)
+                ) { Text("نعم، احذف الكل", fontWeight = FontWeight.Black) }
+            },
+            dismissButton = { TextButton(onClick = { showConfirmRemoveAll = false }) { Text("إلغاء") } }
         )
     }
 }

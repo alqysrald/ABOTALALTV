@@ -661,6 +661,7 @@ fun DashboardScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     val quickLinks = listOf(
+                        Triple("viewer_control", "تطبيق المستخدم", Icons.Default.PhoneAndroid),
                         Triple("live_studio", "استوديو البث", Icons.Default.ScreenShare),
                         Triple("new_episodes", "الحلقات الجديدة", Icons.Default.FiberNew),
                         Triple("subscriptions", "الاشتراكات والأكواد", Icons.Default.ConfirmationNumber),

@@ -178,6 +178,9 @@ fun AbotalalRootApp(
     val screenBroadcastState by vm.screenBroadcastState.collectAsStateWithLifecycle()
     val screenLatestFrame by vm.screenLatestFrame.collectAsStateWithLifecycle()
     val isSyncingPlaylist by vm.isSyncingPlaylist.collectAsStateWithLifecycle()
+    val viewerAppControl by vm.viewerAppControl.collectAsStateWithLifecycle()
+    val mikrotikRulesStatus by vm.mikrotikRulesStatus.collectAsStateWithLifecycle()
+    val mikrotikBusy by vm.mikrotikBusy.collectAsStateWithLifecycle()
 
     // Deep link handling when opening from Android System Notification
     LaunchedEffect(incomingIntent, allSeries, allMovies, allPrograms, allLive, allApps) {
@@ -364,6 +367,7 @@ fun AbotalalRootApp(
                             onNavigate = { key ->
                                 when (key) {
                                     "content" -> navController.navigate(RouteContentHub) { launchSingleTop = true }
+                                    "viewer_control" -> navController.navigate(RouteViewerAppControl)
                                     "live_tv" -> navController.navigate(RouteLiveTvManage)
                                     "live_studio" -> navController.navigate(RouteLiveStudio)
                                     "tv_programs" -> {
@@ -513,6 +517,17 @@ fun AbotalalRootApp(
                             onSaveOverlay = { cfg -> vm.saveLiveStudioOverlay(cfg, pushNow = true) },
                             onSetPaused = vm::setScreenBroadcastPaused,
                             onStopScreenBroadcast = vm::stopScreenBroadcast,
+                            availableMovies = allMovies,
+                            availableChannels = allLive,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<RouteViewerAppControl> {
+                        ViewerAppControlScreen(
+                            config = viewerAppControl,
+                            categories = categories,
+                            onSaveConfig = vm::saveViewerAppControl,
                             onBack = { navController.popBackStack() }
                         )
                     }
@@ -884,6 +899,12 @@ fun AbotalalRootApp(
                             onSavePolicy = vm::saveViewingPolicy,
                             onTestMikrotik = vm::testMikrotikConnection,
                             onPushRule = vm::pushMikrotikAddressListRule,
+                            rulesStatus = mikrotikRulesStatus,
+                            mikrotikBusy = mikrotikBusy,
+                            onInspectRules = vm::inspectMikrotikRules,
+                            onActivateAbotalal = vm::activateAbotalalInMikrotik,
+                            onToggleRulesEnabled = vm::toggleMikrotikAbotalalRules,
+                            onRemoveAllRules = vm::removeMikrotikAbotalalRules,
                             onBack = { navController.popBackStack() }
                         )
                     }

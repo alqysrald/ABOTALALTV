@@ -15,6 +15,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -60,10 +61,15 @@ fun LoungeHomeScreen(
     onPlayRecentEpisode: (RecentEpisodeDto) -> Unit,
     onPlayMovie: (MovieDto) -> Unit,
     onPlayChannel: (LiveChannelDto) -> Unit,
+    onPlayProgram: (ProgramDto) -> Unit = {},
+    onPlayAudio: (AudioFileDto) -> Unit = {},
+    onOpenBook: (BookDto) -> Unit = {},
+    onOpenApp: (AndroidAppDto) -> Unit = {},
     onHeroSlideAction: (HeroSlideDto) -> Unit
 ) {
     val ctx = LocalContext.current
     val token = uiState.viewer?.sessionToken.orEmpty()
+    val vc = uiState.viewerControl
     val effectivePrimary = parseColorSafe(uiState.identity.primaryColorHex, RoyalBlueBright)
     val effectiveGold = parseColorSafe(uiState.identity.secondaryColorHex, RoyalGoldBright)
     val effectiveRed = parseColorSafe(uiState.identity.accentRedHex, CinemaRed)
@@ -100,6 +106,22 @@ fun LoungeHomeScreen(
                     )
                 )
             }
+            if (isEmpty() && uiState.series.isNotEmpty()) {
+                val s = uiState.series.first()
+                add(
+                    HeroSlideDto(
+                        id = -s.id,
+                        slideType = "CONTENT",
+                        contentType = "SERIES",
+                        contentId = s.id,
+                        title = s.title,
+                        subtitle = s.description.ifBlank { "${s.genre} • ${s.releaseYear}" },
+                        badgeText = "مميز",
+                        imagePath = s.coverPath.ifBlank { s.posterPath },
+                        buttonText = "عرض المسلسل"
+                    )
+                )
+            }
         }
         when (uiState.sliderConfig.mode) {
             "AUTO_NEW" -> autoSlides.ifEmpty { uiState.heroSlides }
@@ -108,15 +130,38 @@ fun LoungeHomeScreen(
         }
     }
 
+    val visibleCats = remember(uiState.categories, vc.sections) {
+        val controlMap = vc.sections.associateBy { it.slug }
+        uiState.categories
+            .filter { it.isVisible && it.isEnabled }
+            .sortedBy { controlMap[it.slug]?.sortOrder ?: it.sortOrder }
+    }
+
+    fun sectionControlFor(cat: CategoryDto): ViewerSectionControlConfig {
+        return vc.sections.firstOrNull { it.slug == cat.slug }
+            ?: ViewerSectionControlConfig(
+                slug = cat.slug,
+                customTitle = "",
+                isVisibleOnHome = true,
+                isVisibleInDirectory = true,
+                homeItemLimit = vc.defaultHomeItemsPerSection,
+                layoutStyle = "HORIZONTAL",
+                sortOrder = cat.sortOrder
+            )
+    }
+
+    val cardWidthDp = if (vc.compactHomeCards) 114.dp else 136.dp
+    val cardHeightDp = if (vc.compactHomeCards) 148.dp else 182.dp
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 26.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1) Luxury Dynamic Top Bar
+        // 1) Luxury Dynamic Top Wave Bar
         item {
-            Surface(color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
-                Column(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Brush.horizontalGradient(listOf(RoyalBlueDeep, effectivePrimary, RoyalBlueDeep)))
@@ -173,31 +218,68 @@ fun LoungeHomeScreen(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(
-                                onClick = onOpenSearch,
-                                modifier = Modifier.testTag("home_search_btn")
-                            ) {
-                                Icon(Icons.Default.Search, contentDescription = "بحث", tint = CrispWhite)
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (vc.showSearchButton) {
+                                IconButton(
+                                    onClick = onOpenSearch,
+                                    modifier = Modifier.testTag("home_search_btn")
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = "بحث", tint = CrispWhite)
+                                }
                             }
-                            BadgedBox(
-                                badge = {
-                                    val cnt = uiState.notifications.size
-                                    if (cnt > 0) {
-                                        Badge(containerColor = effectiveRed) {
-                                            Text(cnt.toString(), color = CrispWhite, fontSize = 10.sp)
+                            if (vc.showNotificationsButton) {
+                                BadgedBox(
+                                    badge = {
+                                        val cnt = uiState.notifications.size
+                                        if (cnt > 0) {
+                                            Badge(containerColor = effectiveRed) {
+                                                Text(cnt.toString(), color = CrispWhite, fontSize = 10.sp)
+                                            }
                                         }
                                     }
-                                }
-                            ) {
-                                IconButton(
-                                    onClick = onOpenNotifications,
-                                    modifier = Modifier.testTag("home_notifications_btn")
                                 ) {
-                                    Icon(Icons.Default.Notifications, contentDescription = "الإشعارات", tint = effectiveGold)
+                                    IconButton(
+                                        onClick = onOpenNotifications,
+                                        modifier = Modifier.testTag("home_notifications_btn")
+                                    ) {
+                                        Icon(Icons.Default.Notifications, contentDescription = "الإشعارات", tint = effectiveGold)
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Brush.horizontalGradient(listOf(effectiveRed, effectiveGold, effectiveRed)))
+                )
+            }
+        }
+
+        // 1b) Admin Announcement Bar
+        if (vc.showAnnouncementBar && vc.announcementBarText.isNotBlank()) {
+            item {
+                val barColor = parseColorSafe(vc.announcementBarColorHex, effectiveRed)
+                Surface(
+                    color = barColor,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, effectiveGold.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Campaign, contentDescription = null, tint = effectiveGold, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = vc.announcementBarText,
+                            color = CrispWhite,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -223,14 +305,14 @@ fun LoungeHomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.Campaign, contentDescription = null, tint = effectiveGold)
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = effectiveGold)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(activeNotif.title, style = MaterialTheme.typography.titleSmall, color = CrispWhite, fontWeight = FontWeight.Black)
                                 Text(activeNotif.body, style = MaterialTheme.typography.bodySmall, color = SoftSilver, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             IconButton(
                                 onClick = { onDismissBannerNotif(activeNotif.id) },
-                                modifier = Modifier.size(34.dp).testTag("dismiss_notif_banner_btn")
+                                modifier = Modifier.size(48.dp).testTag("dismiss_notif_banner_btn")
                             ) {
                                 Icon(Icons.Default.Close, contentDescription = "إغلاق الإشعار", tint = CrispWhite, modifier = Modifier.size(18.dp))
                             }
@@ -271,7 +353,7 @@ fun LoungeHomeScreen(
         }
 
         // 4) Dynamic Hero Slider
-        if (computedSlides.isNotEmpty()) {
+        if (vc.showHeroSliderOnHome && computedSlides.isNotEmpty()) {
             item {
                 val pagerState = rememberPagerState(pageCount = { computedSlides.size })
                 val autoSec = uiState.sliderConfig.autoSlideSec.coerceIn(2, 30)
@@ -294,7 +376,7 @@ fun LoungeHomeScreen(
                         Surface(
                             onClick = { onHeroSlideAction(slide) },
                             shape = RoundedCornerShape(22.dp),
-                            border = BorderStroke(1.5.dp, effectiveGold.copy(alpha = 0.7f)),
+                            border = BorderStroke(1.5.dp, effectiveGold.copy(alpha = 0.78f)),
                             shadowElevation = 10.dp,
                             modifier = Modifier.fillMaxWidth().height(212.dp)
                         ) {
@@ -319,11 +401,11 @@ fun LoungeHomeScreen(
                                         .fillMaxSize()
                                         .background(
                                             Brush.verticalGradient(
-                                                listOf(Color.Transparent, DeepNavyVoid.copy(alpha = 0.45f), DeepNavyVoid.copy(alpha = 0.94f))
+                                                listOf(Color.Transparent, DeepNavyVoid.copy(alpha = 0.42f), DeepNavyVoid.copy(alpha = 0.94f))
                                             )
                                         )
                                 )
-                                if (slide.badgeText.isNotBlank()) {
+                                if (vc.showBadgesOnCards && slide.badgeText.isNotBlank()) {
                                     Surface(
                                         color = effectiveRed,
                                         shape = RoundedCornerShape(999.dp),
@@ -368,7 +450,8 @@ fun LoungeHomeScreen(
                                     Spacer(Modifier.width(10.dp))
                                     Surface(
                                         color = effectiveRed,
-                                        shape = RoundedCornerShape(999.dp)
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, CrispWhite.copy(alpha = 0.5f))
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -396,7 +479,7 @@ fun LoungeHomeScreen(
                                     modifier = Modifier
                                         .padding(horizontal = 3.dp)
                                         .height(7.dp)
-                                        .width(if (active) 20.dp else 7.dp)
+                                        .width(if (active) 22.dp else 7.dp)
                                         .clip(CircleShape)
                                         .background(if (active) effectiveRed else SoftSilver.copy(alpha = 0.4f))
                                 )
@@ -408,7 +491,7 @@ fun LoungeHomeScreen(
         }
 
         // 5) Categories Bar (respects LoungeIconConfig + custom SVG/PNG icons)
-        if (uiState.categories.isNotEmpty()) {
+        if (vc.showCategoriesBarOnHome && visibleCats.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeaderRow(title = "أقسام الاستراحة", accentColor = effectiveGold)
@@ -416,7 +499,7 @@ fun LoungeHomeScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(uiState.categories.filter { it.isVisible && it.isEnabled }, key = { it.id }) { cat ->
+                        items(visibleCats, key = { it.id }) { cat ->
                             val iconUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, cat.customIconPath, token)
                             val radius = (cat.iconRadiusDp.takeIf { it > 0 } ?: uiState.iconConfig.cornerRadiusPx).dp
                             val borderW = (cat.iconBorderWidthDp.takeIf { it >= 0 } ?: uiState.iconConfig.borderWidthPx).dp
@@ -427,9 +510,10 @@ fun LoungeHomeScreen(
                             Surface(
                                 onClick = { onOpenCategory(cat) },
                                 shape = RoundedCornerShape(radius),
-                                color = DeepNavyCard,
-                                border = BorderStroke(borderW.coerceAtLeast(1.dp), borderClr.copy(alpha = 0.65f)),
-                                modifier = Modifier.width(104.dp).testTag("home_category_${cat.id}")
+                                color = Color(0xFF072163),
+                                border = BorderStroke(borderW.coerceAtLeast(1.dp), borderClr.copy(alpha = 0.72f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier.width(102.dp).testTag("home_category_${cat.id}")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
@@ -480,74 +564,366 @@ fun LoungeHomeScreen(
             }
         }
 
-        // 6) Dynamic Episodes Section (Admin EpisodeDisplayConfig: HORIZONTAL / VERTICAL / GRID)
-        if (uiState.newEpisodesEnabled && uiState.recentEpisodes.isNotEmpty()) {
-            item {
-                SectionHeaderRow(title = "أحدث الحلقات المضافة", accentColor = effectiveRed)
-            }
-            when (uiState.episodeDisplay.layoutMode) {
-                "VERTICAL" -> {
-                    items(uiState.recentEpisodes.take(10), key = { "ep_v_${it.episode.id}" }) { rec ->
-                        val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
-                        RecentEpisodeRowCard(
-                            rec = rec,
-                            baseUrl = uiState.baseUrl,
-                            token = token,
-                            fallbackPath = epFb,
-                            onClick = { onPlayRecentEpisode(rec) }
-                        )
-                    }
-                }
-                "GRID" -> {
-                    val cols = uiState.episodeDisplay.columnsCount.coerceIn(2, 4)
-                    val rows = uiState.recentEpisodes.take(12).chunked(cols)
-                    items(rows) { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(uiState.episodeDisplay.spacingPx.coerceIn(6, 20).dp)
-                        ) {
-                            rowItems.forEach { rec ->
-                                val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
-                                Box(modifier = Modifier.weight(1f)) {
-                                    RecentEpisodePosterCard(
+        // 6) Dynamic Per-Category Sections — renders EVERY populated section in Admin order
+        //    Home item limit applies ONLY here (never inside CategoryBrowseScreen)!
+        val renderedSectionKeys = mutableSetOf<String>()
+        visibleCats.forEach { cat ->
+            val ctrl = sectionControlFor(cat)
+            if (!ctrl.isVisibleOnHome) return@forEach
+            val homeLimit = ctrl.homeItemLimit.coerceIn(1, 50)
+            val sectionTitle = ctrl.customTitle.ifBlank { cat.title }
+            val secType = cat.sectionType.uppercase()
+
+            when (secType) {
+                "EPISODES" -> {
+                    if (uiState.newEpisodesEnabled && uiState.recentEpisodes.isNotEmpty()) {
+                        renderedSectionKeys.add("EPISODES")
+                        val capped = uiState.recentEpisodes.take(homeLimit)
+                        item(key = "sec_ep_${cat.id}") {
+                            SectionHeaderRow(
+                                title = sectionTitle,
+                                accentColor = effectiveRed,
+                                totalCount = uiState.recentEpisodes.size,
+                                onSeeAll = { onOpenCategory(cat) }
+                            )
+                        }
+                        when (uiState.episodeDisplay.layoutMode) {
+                            "VERTICAL" -> {
+                                items(capped, key = { "ep_v_${cat.id}_${it.episode.id}" }) { rec ->
+                                    val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
+                                    RecentEpisodeRowCard(
                                         rec = rec,
                                         baseUrl = uiState.baseUrl,
                                         token = token,
                                         fallbackPath = epFb,
-                                        cardWidth = null,
-                                        cardSize = uiState.episodeDisplay.cardSize,
                                         onClick = { onPlayRecentEpisode(rec) }
                                     )
                                 }
                             }
-                            repeat(cols - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                            "GRID" -> {
+                                val cols = uiState.episodeDisplay.columnsCount.coerceIn(2, 4)
+                                val rows = capped.chunked(cols)
+                                items(rows, key = { r -> "ep_g_${cat.id}_${r.first().episode.id}" }) { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(uiState.episodeDisplay.spacingPx.coerceIn(6, 20).dp)
+                                    ) {
+                                        rowItems.forEach { rec ->
+                                            val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                RecentEpisodePosterCard(
+                                                    rec = rec,
+                                                    baseUrl = uiState.baseUrl,
+                                                    token = token,
+                                                    fallbackPath = epFb,
+                                                    cardWidth = null,
+                                                    cardSize = uiState.episodeDisplay.cardSize,
+                                                    onClick = { onPlayRecentEpisode(rec) }
+                                                )
+                                            }
+                                        }
+                                        repeat(cols - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                            else -> {
+                                item(key = "sec_ep_row_${cat.id}") {
+                                    val widthDp = when (uiState.episodeDisplay.cardSize) {
+                                        "SMALL" -> 148.dp
+                                        "LARGE" -> 220.dp
+                                        else -> uiState.episodeDisplay.columnWidthPx.coerceIn(150, 260).dp
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(uiState.episodeDisplay.spacingPx.coerceIn(6, 22).dp)
+                                    ) {
+                                        items(capped, key = { "ep_h_${cat.id}_${it.episode.id}" }) { rec ->
+                                            val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
+                                            RecentEpisodePosterCard(
+                                                rec = rec,
+                                                baseUrl = uiState.baseUrl,
+                                                token = token,
+                                                fallbackPath = epFb,
+                                                cardWidth = widthDp,
+                                                cardSize = uiState.episodeDisplay.cardSize,
+                                                onClick = { onPlayRecentEpisode(rec) }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                else -> {
-                    item {
-                        val widthDp = when (uiState.episodeDisplay.cardSize) {
-                            "SMALL" -> 148.dp
-                            "LARGE" -> 220.dp
-                            else -> uiState.episodeDisplay.columnWidthPx.coerceIn(150, 260).dp
+
+                "SERIES", "ANIME" -> {
+                    val matched = uiState.series.filter { it.categoryId == cat.id }
+                    if (matched.isNotEmpty()) {
+                        renderedSectionKeys.add("SER_${cat.id}")
+                        val capped = matched.take(homeLimit)
+                        item(key = "sec_ser_${cat.id}") {
+                            SectionHeaderRow(
+                                title = sectionTitle,
+                                accentColor = effectiveGold,
+                                totalCount = matched.size,
+                                onSeeAll = { onOpenCategory(cat) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
+                                items(capped, key = { "ser_${cat.id}_${it.id}" }) { series ->
+                                    val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "SERIES")
+                                    val badge = if (!vc.showBadgesOnCards) ""
+                                        else if (series.isNew) "جديد"
+                                        else if (vc.showRatingsOnCards && series.rating > 0f) "★ ${String.format("%.1f", series.rating)}"
+                                        else "${series.seasonsCount} مواسم"
+                                    PosterTileCard(
+                                        title = series.title,
+                                        badge = badge,
+                                        subtitle = series.genre,
+                                        imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.posterPath.ifBlank { series.coverPath }.ifBlank { fb }, token),
+                                        cardWidth = cardWidthDp,
+                                        imageHeight = cardHeightDp,
+                                        onClick = { onOpenSeries(series) }
+                                    )
+                                }
+                            }
                         }
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(uiState.episodeDisplay.spacingPx.coerceIn(6, 22).dp)
-                        ) {
-                            items(uiState.recentEpisodes.take(15), key = { "ep_h_${it.episode.id}" }) { rec ->
-                                val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
-                                RecentEpisodePosterCard(
-                                    rec = rec,
-                                    baseUrl = uiState.baseUrl,
-                                    token = token,
-                                    fallbackPath = epFb,
-                                    cardWidth = widthDp,
-                                    cardSize = uiState.episodeDisplay.cardSize,
-                                    onClick = { onPlayRecentEpisode(rec) }
-                                )
+                    }
+                }
+
+                "MOVIES" -> {
+                    val matched = uiState.movies.filter { it.categoryId == cat.id }
+                    if (matched.isNotEmpty()) {
+                        renderedSectionKeys.add("MOV_${cat.id}")
+                        val capped = matched.take(homeLimit)
+                        item(key = "sec_mov_${cat.id}") {
+                            SectionHeaderRow(
+                                title = sectionTitle,
+                                accentColor = effectiveRed,
+                                totalCount = matched.size,
+                                onSeeAll = { onOpenCategory(cat) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
+                                items(capped, key = { "mov_${cat.id}_${it.id}" }) { movie ->
+                                    val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "MOVIES")
+                                    val badge = if (!vc.showBadgesOnCards) ""
+                                        else if (movie.accessType == "PAID") "VIP"
+                                        else movie.qualityLabel.ifBlank { "HD" }
+                                    PosterTileCard(
+                                        title = movie.title,
+                                        badge = badge,
+                                        subtitle = movie.genre,
+                                        imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, movie.posterPath.ifBlank { movie.coverPath }.ifBlank { fb }, token),
+                                        cardWidth = cardWidthDp,
+                                        imageHeight = cardHeightDp,
+                                        onClick = { onPlayMovie(movie) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "PROGRAMS", "WRESTLING", "VARIETY_COMEDY" -> {
+                    val matched = uiState.programs.filter { it.categoryId == cat.id }
+                    if (matched.isNotEmpty()) {
+                        renderedSectionKeys.add("PRG_${cat.id}")
+                        val capped = matched.take(homeLimit)
+                        item(key = "sec_prg_${cat.id}") {
+                            SectionHeaderRow(
+                                title = sectionTitle,
+                                accentColor = effectivePrimary,
+                                totalCount = matched.size,
+                                onSeeAll = { onOpenCategory(cat) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
+                                items(capped, key = { "prg_${cat.id}_${it.id}" }) { pr ->
+                                    val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "PROGRAMS")
+                                    PosterTileCard(
+                                        title = pr.title,
+                                        badge = if (vc.showBadgesOnCards) pr.qualityLabel.ifBlank { "HD" } else "",
+                                        subtitle = pr.hostOrParticipants.ifBlank { pr.genre },
+                                        imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, pr.posterPath.ifBlank { fb }, token),
+                                        cardWidth = cardWidthDp,
+                                        imageHeight = cardHeightDp,
+                                        onClick = { onPlayProgram(pr) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "LIVE", "LIVE_TV" -> {
+                    val matched = uiState.liveChannels.filter { it.categoryId == cat.id || uiState.liveChannels.isNotEmpty() }
+                        .let { all -> all.filter { it.categoryId == cat.id }.ifEmpty { if (cat.slug == "live_tv") uiState.liveChannels else emptyList() } }
+                    if (matched.isNotEmpty() && !renderedSectionKeys.contains("LIVE_ALL")) {
+                        renderedSectionKeys.add("LIVE_ALL")
+                        val capped = matched.take(homeLimit)
+                        item(key = "sec_live_${cat.id}") {
+                            SectionHeaderRow(
+                                title = sectionTitle,
+                                accentColor = EmeraldSuccess,
+                                totalCount = matched.size,
+                                onSeeAll = { onOpenCategory(cat) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(capped, key = { "ch_${cat.id}_${it.id}" }) { ch ->
+                                    val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "LIVE")
+                                    val logoUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, ch.logoPath.ifBlank { fb }, token)
+                                    ViewerGlassCard(
+                                        borderColor = if (ch.isStreamingEnabled) CinemaRed else RoyalBlueBright.copy(alpha = 0.7f),
+                                        modifier = Modifier.width(196.dp).clickable { onPlayChannel(ch) }
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Box(
+                                                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(DeepNavyElevated),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (logoUrl.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(ctx).data(logoUrl).crossfade(true).build(),
+                                                        contentDescription = ch.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Icon(Icons.Default.LiveTv, contentDescription = null, tint = RoyalGoldBright)
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    if (vc.showLiveBadgeOnHome) {
+                                                        Box(
+                                                            modifier = Modifier.size(8.dp).clip(CircleShape)
+                                                                .background(if (ch.isStreamingEnabled) CinemaRed else EmeraldSuccess)
+                                                        )
+                                                    }
+                                                    Text(ch.name, style = MaterialTheme.typography.titleSmall, color = CrispWhite, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                                Text("${ch.categoryGroup} • ${ch.qualityLabel}", style = MaterialTheme.typography.labelSmall, color = SoftSilver, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "AUDIO", "QURAN" -> {
+                    val matched = uiState.audioFiles.filter { it.categoryId == cat.id }
+                    if (matched.isNotEmpty()) {
+                        renderedSectionKeys.add("AUD_${cat.id}")
+                        val capped = matched.take(homeLimit)
+                        item(key = "sec_aud_${cat.id}") {
+                            SectionHeaderRow(
+                                title = sectionTitle,
+                                accentColor = effectiveGold,
+                                totalCount = matched.size,
+                                onSeeAll = { onOpenCategory(cat) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(capped, key = { "au_${cat.id}_${it.id}" }) { au ->
+                                    val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "AUDIO")
+                                    PosterTileCard(
+                                        title = au.title,
+                                        badge = if (vc.showBadgesOnCards) "صوتي" else "",
+                                        subtitle = au.artistOrReciter,
+                                        imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, au.coverPath.ifBlank { fb }, token),
+                                        cardWidth = 132.dp,
+                                        imageHeight = 132.dp,
+                                        onClick = { onPlayAudio(au) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "BOOKS", "CULTURAL_LIBRARY" -> {
+                    val matched = uiState.books.filter { it.categoryId == cat.id }
+                    if (matched.isNotEmpty()) {
+                        renderedSectionKeys.add("BK_${cat.id}")
+                        val capped = matched.take(homeLimit)
+                        item(key = "sec_bk_${cat.id}") {
+                            SectionHeaderRow(
+                                title = sectionTitle,
+                                accentColor = RoyalGoldBright,
+                                totalCount = matched.size,
+                                onSeeAll = { onOpenCategory(cat) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
+                                items(capped, key = { "bk_${cat.id}_${it.id}" }) { book ->
+                                    val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "BOOKS")
+                                    PosterTileCard(
+                                        title = book.title,
+                                        badge = if (vc.showBadgesOnCards) book.fileFormat.ifBlank { "PDF" } else "",
+                                        subtitle = book.author,
+                                        imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, book.coverPath.ifBlank { fb }, token),
+                                        cardWidth = cardWidthDp,
+                                        imageHeight = cardHeightDp,
+                                        onClick = { onOpenBook(book) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "APPS" -> {
+                    val matched = uiState.androidApps.filter { it.categoryId == cat.id }
+                        .ifEmpty { if (cat.slug == "android_apps") uiState.androidApps else emptyList() }
+                    if (matched.isNotEmpty() && !renderedSectionKeys.contains("APPS_ALL")) {
+                        renderedSectionKeys.add("APPS_ALL")
+                        val capped = matched.take(homeLimit)
+                        item(key = "sec_app_${cat.id}") {
+                            SectionHeaderRow(
+                                title = sectionTitle,
+                                accentColor = EmeraldSuccess,
+                                totalCount = matched.size,
+                                onSeeAll = { onOpenCategory(cat) }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(capped, key = { "app_${cat.id}_${it.id}" }) { appItem ->
+                                    val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "APPS")
+                                    PosterTileCard(
+                                        title = appItem.name,
+                                        badge = if (vc.showBadgesOnCards) "v${appItem.versionName}" else "",
+                                        subtitle = appItem.subCategory,
+                                        imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, appItem.iconPath.ifBlank { fb }, token),
+                                        cardWidth = 128.dp,
+                                        imageHeight = 128.dp,
+                                        onClick = { onOpenApp(appItem) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -555,69 +931,64 @@ fun LoungeHomeScreen(
             }
         }
 
-        // 7) Latest Series Carousel
-        if (uiState.series.isNotEmpty()) {
-            item {
+        // Safety fallbacks: if content exists whose categoryId isn't matched above, STILL display it!
+        val fallbackLimit = vc.defaultHomeItemsPerSection.coerceIn(1, 50)
+        val unmatchedSeries = uiState.series.filter { s -> visibleCats.none { it.id == s.categoryId } }
+        if (unmatchedSeries.isNotEmpty()) {
+            item(key = "sec_ser_fallback") {
                 SectionHeaderRow(title = "أحدث المسلسلات", accentColor = effectiveGold)
                 Spacer(Modifier.height(8.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(uiState.series.take(15), key = { "ser_${it.id}" }) { series ->
+                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                    items(unmatchedSeries.take(fallbackLimit), key = { "sf_${it.id}" }) { s ->
                         val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "SERIES")
                         PosterTileCard(
-                            title = series.title,
-                            badge = if (series.isNew) "جديد" else "${series.seasonsCount} مواسم",
-                            subtitle = series.genre,
-                            imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.posterPath.ifBlank { series.coverPath }.ifBlank { fb }, token),
-                            onClick = { onOpenSeries(series) }
+                            title = s.title,
+                            badge = if (s.isNew) "جديد" else "${s.seasonsCount} مواسم",
+                            subtitle = s.genre,
+                            imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, s.posterPath.ifBlank { s.coverPath }.ifBlank { fb }, token),
+                            cardWidth = cardWidthDp,
+                            imageHeight = cardHeightDp,
+                            onClick = { onOpenSeries(s) }
                         )
                     }
                 }
             }
         }
 
-        // 8) Movies Carousel
-        if (uiState.movies.isNotEmpty()) {
-            item {
+        val unmatchedMovies = uiState.movies.filter { m -> visibleCats.none { it.id == m.categoryId } }
+        if (unmatchedMovies.isNotEmpty()) {
+            item(key = "sec_mov_fallback") {
                 SectionHeaderRow(title = "الأفلام المختارة", accentColor = effectiveRed)
                 Spacer(Modifier.height(8.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(uiState.movies.take(15), key = { "mov_${it.id}" }) { movie ->
+                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                    items(unmatchedMovies.take(fallbackLimit), key = { "mf_${it.id}" }) { m ->
                         val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "MOVIES")
                         PosterTileCard(
-                            title = movie.title,
-                            badge = movie.qualityLabel.ifBlank { "HD" },
-                            subtitle = movie.genre,
-                            imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, movie.posterPath.ifBlank { movie.coverPath }.ifBlank { fb }, token),
-                            onClick = { onPlayMovie(movie) }
+                            title = m.title,
+                            badge = m.qualityLabel.ifBlank { "HD" },
+                            subtitle = m.genre,
+                            imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, m.posterPath.ifBlank { m.coverPath }.ifBlank { fb }, token),
+                            cardWidth = cardWidthDp,
+                            imageHeight = cardHeightDp,
+                            onClick = { onPlayMovie(m) }
                         )
                     }
                 }
             }
         }
 
-        // 9) Live Channels Quick Row
-        val activeChannels = uiState.liveChannels.filter { it.isStreamingEnabled }
-        if (activeChannels.isNotEmpty()) {
-            item {
+        if (!renderedSectionKeys.contains("LIVE_ALL") && uiState.liveChannels.isNotEmpty()) {
+            item(key = "sec_live_fallback") {
                 SectionHeaderRow(title = "قنوات البث المباشر", accentColor = EmeraldSuccess)
                 Spacer(Modifier.height(8.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(activeChannels, key = { "ch_${it.id}" }) { ch ->
+                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(uiState.liveChannels.take(fallbackLimit), key = { "chf_${it.id}" }) { ch ->
                         ViewerGlassCard(
-                            borderColor = CinemaRed.copy(alpha = 0.6f),
-                            modifier = Modifier.width(176.dp).clickable { onPlayChannel(ch) }
+                            borderColor = if (ch.isStreamingEnabled) CinemaRed else RoyalBlueBright.copy(alpha = 0.6f),
+                            modifier = Modifier.width(184.dp).clickable { onPlayChannel(ch) }
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(CinemaRed))
+                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(if (ch.isStreamingEnabled) CinemaRed else EmeraldSuccess))
                                 Text(ch.name, style = MaterialTheme.typography.titleSmall, color = CrispWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.height(4.dp))
@@ -628,7 +999,10 @@ fun LoungeHomeScreen(
             }
         }
 
-        if (uiState.series.isEmpty() && uiState.movies.isEmpty() && uiState.categories.isEmpty()) {
+        val hasAnyContent = uiState.series.isNotEmpty() || uiState.movies.isNotEmpty() ||
+            uiState.programs.isNotEmpty() || uiState.liveChannels.isNotEmpty() ||
+            uiState.audioFiles.isNotEmpty() || uiState.books.isNotEmpty() || uiState.androidApps.isNotEmpty()
+        if (!hasAnyContent && uiState.categories.isEmpty()) {
             item {
                 Box(modifier = Modifier.padding(horizontal = 14.dp)) {
                     ViewerEmptyCard(
@@ -643,25 +1017,58 @@ fun LoungeHomeScreen(
 }
 
 @Composable
-private fun SectionHeaderRow(title: String, accentColor: Color) {
+private fun SectionHeaderRow(
+    title: String,
+    accentColor: Color,
+    totalCount: Int = 0,
+    onSeeAll: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
-            modifier = Modifier
-                .width(4.dp)
-                .height(20.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(accentColor)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = CrispWhite,
-            fontWeight = FontWeight.Black
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accentColor)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = CrispWhite,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (totalCount > 0) {
+                ViewerPillBadge("$totalCount", RoyalBlueDeep, RoyalGoldBright)
+            }
+        }
+        if (onSeeAll != null) {
+            Surface(
+                onClick = onSeeAll,
+                shape = RoundedCornerShape(999.dp),
+                color = RoyalBlue,
+                border = BorderStroke(1.dp, RoyalGoldBright.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("عرض الكل", color = CrispWhite, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = RoyalGoldBright, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
     }
 }
 
@@ -713,11 +1120,13 @@ private fun RecentEpisodePosterCard(
                         Icon(Icons.Default.PlayArrow, contentDescription = null, tint = CrispWhite, modifier = Modifier.size(22.dp))
                     }
                 }
-                ViewerPillBadge(
-                    text = "ح${rec.episode.episodeNumber}",
-                    bgColor = RoyalBlue.copy(alpha = 0.9f),
-                    textColor = RoyalGoldBright
-                )
+                Box(modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                    ViewerPillBadge(
+                        text = "ح${rec.episode.episodeNumber}",
+                        bgColor = RoyalBlue.copy(alpha = 0.92f),
+                        textColor = RoyalGoldBright
+                    )
+                }
             }
             Column(modifier = Modifier.padding(10.dp)) {
                 Text(rec.seriesTitle.ifBlank { rec.episode.title }, style = MaterialTheme.typography.titleSmall, color = CrispWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -772,18 +1181,21 @@ fun PosterTileCard(
     badge: String,
     subtitle: String,
     imageUrl: String,
+    cardWidth: androidx.compose.ui.unit.Dp = 134.dp,
+    imageHeight: androidx.compose.ui.unit.Dp = 178.dp,
     onClick: () -> Unit
 ) {
     val ctx = LocalContext.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = DeepNavyCard,
-        border = BorderStroke(1.dp, SubtleBorder),
-        modifier = Modifier.width(134.dp)
+        color = Color(0xFF071B4C),
+        border = BorderStroke(1.dp, RoyalBlueBright.copy(alpha = 0.65f)),
+        shadowElevation = 5.dp,
+        modifier = Modifier.width(cardWidth)
     ) {
         Column {
-            Box(modifier = Modifier.fillMaxWidth().height(178.dp).background(DeepNavyElevated)) {
+            Box(modifier = Modifier.fillMaxWidth().height(imageHeight).background(DeepNavyElevated)) {
                 if (imageUrl.isNotBlank()) {
                     AsyncImage(
                         model = ImageRequest.Builder(ctx).data(imageUrl).crossfade(true).build(),
@@ -794,6 +1206,11 @@ fun PosterTileCard(
                 } else {
                     Icon(Icons.Default.Movie, contentDescription = null, tint = RoyalGoldBright, modifier = Modifier.align(Alignment.Center).size(38.dp))
                 }
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, DeepNavyVoid.copy(alpha = 0.72f)))
+                    )
+                )
                 if (badge.isNotBlank()) {
                     Box(modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
                         ViewerPillBadge(badge, CinemaRed, CrispWhite)
@@ -801,7 +1218,7 @@ fun PosterTileCard(
                 }
             }
             Column(modifier = Modifier.padding(9.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = CrispWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = MaterialTheme.typography.titleSmall, color = CrispWhite, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (subtitle.isNotBlank()) {
                     Text(subtitle, style = MaterialTheme.typography.labelSmall, color = SoftSilver, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -810,12 +1227,13 @@ fun PosterTileCard(
     }
 }
 
-fun categoryVectorIcon(sectionType: String, iconKey: String): ImageVector = when (sectionType) {
+fun categoryVectorIcon(sectionType: String, iconKey: String): ImageVector = when (sectionType.uppercase()) {
     "SERIES", "ANIME" -> Icons.Default.LiveTv
+    "EPISODES" -> Icons.Default.FiberNew
     "MOVIES" -> Icons.Default.Movie
     "PROGRAMS", "VARIETY_COMEDY" -> Icons.Default.Tv
     "WRESTLING" -> Icons.Default.SportsKabaddi
-    "LIVE_TV" -> Icons.Default.Podcasts
+    "LIVE", "LIVE_TV" -> Icons.Default.Podcasts
     "QURAN", "AUDIO" -> Icons.Default.Headphones
     "APPS" -> Icons.Default.Android
     "BOOKS", "CULTURAL_LIBRARY" -> Icons.AutoMirrored.Filled.LibraryBooks

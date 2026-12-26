@@ -237,6 +237,7 @@ class LocalStreamingServer(
         val iconCfg = repository.getIconConfigSnapshot()
         val fallbacks = repository.getFallbackImagesSnapshot()
         val studioOverlay = repository.getLiveStudioOverlaySnapshot()
+        val viewerControl = repository.getViewerAppControlSnapshot()
         val payload = json.encodeToString(mapOf(
             "identity" to json.encodeToString(identity),
             "occasion" to json.encodeToString(occasion),
@@ -245,7 +246,8 @@ class LocalStreamingServer(
             "episodeDisplay" to json.encodeToString(epDisplay),
             "iconConfig" to json.encodeToString(iconCfg),
             "fallbackImages" to json.encodeToString(fallbacks),
-            "studioOverlay" to json.encodeToString(studioOverlay)
+            "studioOverlay" to json.encodeToString(studioOverlay),
+            "viewerControl" to json.encodeToString(viewerControl)
         ))
         sendToAllSockets(json.encodeToString(WsEnvelope(type = "theme_updated", payloadJson = payload)))
     }
@@ -255,6 +257,15 @@ class LocalStreamingServer(
         sendToAllSockets(
             json.encodeToString(
                 WsEnvelope(type = "studio_overlay_updated", payloadJson = json.encodeToString(studioOverlay))
+            )
+        )
+    }
+
+    suspend fun pushViewerControlUpdate() {
+        val viewerControl = repository.getViewerAppControlSnapshot()
+        sendToAllSockets(
+            json.encodeToString(
+                WsEnvelope(type = "viewer_control_updated", payloadJson = json.encodeToString(viewerControl))
             )
         )
     }
@@ -439,6 +450,7 @@ class LocalStreamingServer(
                 val iconConfig = repository.getIconConfigSnapshot()
                 val fallbackImages = repository.getFallbackImagesSnapshot()
                 val studioOverlay = repository.getLiveStudioOverlaySnapshot()
+                val viewerControl = repository.getViewerAppControlSnapshot()
                 val categories = repository.getCategoriesSnapshot().filter { it.isVisible && it.isEnabled }.sortedBy { it.sortOrder }
                 val activeNotifs = repository.getAllNotificationsSnapshot().filter {
                     it.isActive &&
@@ -462,6 +474,7 @@ class LocalStreamingServer(
                         iconConfig = iconConfig,
                         fallbackImages = fallbackImages,
                         studioOverlay = studioOverlay,
+                        viewerControl = viewerControl,
                         downloadsGlobalEnabled = serverCfg.downloadsGlobalEnabled,
                         downloadsDefaultMode = serverCfg.downloadsDefaultMode,
                         categories = categories,
@@ -480,8 +493,7 @@ class LocalStreamingServer(
                 }
                 val serverCfg = repository.getServerSettingsSnapshot()
                 val categories = repository.getCategoriesSnapshot().filter { it.isVisible && it.isEnabled }.sortedBy { it.sortOrder }
-                val visibleCatIds = categories.map { it.id }.toSet()
-                val allSeries = repository.getAllSeriesSnapshot().filter { it.isVisible && it.categoryId in visibleCatIds }
+                val allSeries = repository.getAllSeriesSnapshot().filter { it.isVisible }
                 val seriesMap = allSeries.associateBy { it.id }
                 val recentEps = if (serverCfg.newEpisodesSectionEnabled) {
                     repository.getRecentEpisodesSnapshot(serverCfg.newEpisodesMaxCount.coerceIn(4, 50))
@@ -504,12 +516,12 @@ class LocalStreamingServer(
                         recentEpisodes = recentEps,
                         latestSeries = allSeries.maxByOrNull { it.createdAt },
                         newEpisodesEnabled = serverCfg.newEpisodesSectionEnabled,
-                        movies = repository.getAllMoviesSnapshot().filter { it.isVisible && it.categoryId in visibleCatIds },
-                        programs = repository.getAllProgramsSnapshot().filter { it.isVisible && it.categoryId in visibleCatIds },
-                        liveChannels = repository.getAllLiveChannelsSnapshot().filter { it.isActive && it.categoryId in visibleCatIds },
-                        audioFiles = repository.getAllAudioSnapshot().filter { it.isVisible && it.categoryId in visibleCatIds },
-                        books = repository.getAllBooksSnapshot().filter { it.isVisible && it.categoryId in visibleCatIds },
-                        androidApps = repository.getAllAndroidAppsSnapshot().filter { it.isVisible && it.categoryId in visibleCatIds },
+                        movies = repository.getAllMoviesSnapshot().filter { it.isVisible },
+                        programs = repository.getAllProgramsSnapshot().filter { it.isVisible },
+                        liveChannels = repository.getAllLiveChannelsSnapshot().filter { it.isActive },
+                        audioFiles = repository.getAllAudioSnapshot().filter { it.isVisible },
+                        books = repository.getAllBooksSnapshot().filter { it.isVisible },
+                        androidApps = repository.getAllAndroidAppsSnapshot().filter { it.isVisible },
                         favorites = viewer?.let { repository.getFavoritesForViewer(it.id) }.orEmpty(),
                         watchHistory = viewer?.let { repository.getWatchHistoryForViewer(it.id) }.orEmpty()
                     )

@@ -47,7 +47,10 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.abotalaltv.viewer.model.PlayableItem
@@ -72,7 +75,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
@@ -165,13 +171,25 @@ fun ViewerPlayerScreen(
     var brightnessFraction by remember { mutableFloatStateOf(0.8f) }
 
     val exoPlayer = remember(item.streamUrl, item.subtitleUrl) {
-        ExoPlayer.Builder(context).build().apply {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14) ABOTALAL-TV/2.0")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(25_000)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+            .apply {
             val uri = Uri.parse(item.streamUrl.trim())
             val builder = MediaItem.Builder().setUri(uri)
             val low = item.streamUrl.lowercase()
             when {
                 low.contains(".m3u8") -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
                 low.contains(".mpd") -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+                item.sourceType.equals("HLS", true) -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                item.sourceType.equals("DASH", true) -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
             }
             if (item.subtitleUrl.isNotBlank()) {
                 builder.setSubtitleConfigurations(
@@ -872,16 +890,30 @@ private fun LiveStudioOverlayCanvas(
             val bg = parseColorSafe(overlay.tickerBgColorHex, Color(0xFF0A1B4D))
             val fg = parseColorSafe(overlay.tickerTextColorHex, Color.White)
             val accent = parseColorSafe(overlay.tickerAccentColorHex, CinemaRed)
+            val speed = overlay.tickerSpeedPxPerSec.coerceIn(20, 260).toFloat()
+            val isLtr = overlay.tickerDirection.equals("LTR", ignoreCase = true)
+            var containerWidthPx by remember { mutableIntStateOf(0) }
+            var textWidthPx by remember { mutableIntStateOf(0) }
             var offsetPx by remember { mutableFloatStateOf(0f) }
-            val speed = overlay.tickerSpeedPxPerSec.coerceIn(20, 200)
-            LaunchedEffect(tickerText, speed, overlay.tickerDirection) {
+
+            LaunchedEffect(tickerText, speed, isLtr, overlay.studioRevision, containerWidthPx, textWidthPx) {
+                if (containerWidthPx <= 0 || textWidthPx <= 0) return@LaunchedEffect
+                // RTL = يمين ← يسار (moves from +containerWidth down to -textWidth)
+                // LTR = يسار → يمين (moves from -textWidth up to +containerWidth)
+                offsetPx = if (isLtr) -textWidthPx.toFloat() else containerWidthPx.toFloat()
                 while (isActive) {
-                    delay(32L)
-                    val delta = speed * 0.032f
-                    offsetPx = if (overlay.tickerDirection == "LTR") offsetPx - delta else offsetPx + delta
-                    if (offsetPx > 1400f || offsetPx < -1400f) offsetPx = 0f
+                    delay(16L)
+                    val step = speed * 0.016f * 1.4f
+                    if (isLtr) {
+                        offsetPx += step
+                        if (offsetPx > containerWidthPx) offsetPx = -textWidthPx.toFloat()
+                    } else {
+                        offsetPx -= step
+                        if (offsetPx < -textWidthPx) offsetPx = containerWidthPx.toFloat()
+                    }
                 }
             }
+
             Row(
                 modifier = Modifier
                     .align(tickerAlign)
@@ -902,7 +934,12 @@ private fun LiveStudioOverlayCanvas(
                         )
                     }
                 }
-                Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(0.dp))) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(0.dp))
+                        .onSizeChanged { containerWidthPx = it.width }
+                ) {
                     Text(
                         text = tickerText,
                         color = fg,
@@ -914,7 +951,9 @@ private fun LiveStudioOverlayCanvas(
                             else -> FontWeight.Bold
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.offset(x = (offsetPx * 0.25f).dp)
+                        modifier = Modifier
+                            .onSizeChanged { textWidthPx = it.width }
+                            .offset { IntOffset(offsetPx.roundToInt(), 0) }
                     )
                 }
             }

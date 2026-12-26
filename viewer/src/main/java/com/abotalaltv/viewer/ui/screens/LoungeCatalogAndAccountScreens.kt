@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
@@ -27,6 +28,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.abotalaltv.viewer.model.*
@@ -105,7 +108,10 @@ fun CategoryBrowseScreen(
     onDownloadApp: (AndroidAppDto) -> Unit,
     onDownloadMovie: (MovieDto) -> Unit = {},
     onDownloadProgram: (ProgramDto) -> Unit = {},
-    onDownloadAudio: (AudioFileDto) -> Unit = {}
+    onDownloadAudio: (AudioFileDto) -> Unit = {},
+    onPlayRecentEpisode: (RecentEpisodeDto) -> Unit = {},
+    onOpenBook: (BookDto) -> Unit = {},
+    onOpenApp: (AndroidAppDto) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
@@ -116,13 +122,34 @@ fun CategoryBrowseScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         ViewerTopWaveHeader(title = category.title, subtitle = category.description, onBack = onBack)
 
-        when (category.sectionType) {
-            "SERIES", "ANIME" -> {
-                val filtered = remember(uiState.series, category.id, selectedTranslation) {
-                    uiState.series.filter {
-                        (it.categoryId == category.id || (category.sectionType == "SERIES" && it.categoryId == 0L)) &&
-                            (selectedTranslation == "الكل" || it.translationType == selectedTranslation)
+        when (category.sectionType.uppercase()) {
+            "EPISODES" -> {
+                LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (uiState.recentEpisodes.isEmpty()) {
+                        item { ViewerEmptyCard(Icons.Default.FiberNew, "لا توجد حلقات جديدة", "لم تتم إضافة حلقات جديدة بعد") }
+                    } else {
+                        items(uiState.recentEpisodes, key = { it.episode.id }) { rec ->
+                            val ep = rec.episode
+                            val fb = resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
+                            MediaSummaryRowCard(
+                                title = "الحلقة ${ep.episodeNumber}: ${ep.title}",
+                                subtitle = "${rec.seriesTitle} • ${ep.qualityLabel} • ${formatSecondsLabel(ep.durationSec)}",
+                                badge = "جديد",
+                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, ep.thumbnailPath.ifBlank { rec.seriesPosterPath }.ifBlank { fb }, token),
+                                onClick = { onPlayRecentEpisode(rec) }
+                            )
+                        }
                     }
+                }
+            }
+            "SERIES", "ANIME" -> {
+                val filtered = remember(uiState.series, category.id, category.slug, selectedTranslation) {
+                    val base = uiState.series.filter { it.categoryId == category.id }
+                        .ifEmpty {
+                            if (category.slug == "series" || category.slug == "all_series") uiState.series
+                            else uiState.series.filter { it.categoryId == 0L }
+                        }
+                    base.filter { selectedTranslation == "الكل" || it.translationType == selectedTranslation }
                 }
                 LazyRow(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SERIES_TRANSLATIONS) { tr ->
@@ -151,11 +178,10 @@ fun CategoryBrowseScreen(
                 }
             }
             "MOVIES" -> {
-                val filtered = remember(uiState.movies, category.id, selectedTranslation) {
-                    uiState.movies.filter {
-                        it.categoryId == category.id &&
-                            (selectedTranslation == "الكل" || it.translationType == selectedTranslation)
-                    }
+                val filtered = remember(uiState.movies, category.id, category.slug, selectedTranslation) {
+                    val base = uiState.movies.filter { it.categoryId == category.id }
+                        .ifEmpty { if (category.slug == "movies") uiState.movies else emptyList() }
+                    base.filter { selectedTranslation == "الكل" || it.translationType == selectedTranslation }
                 }
                 LazyRow(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SERIES_TRANSLATIONS) { tr ->
@@ -177,7 +203,7 @@ fun CategoryBrowseScreen(
                                 subtitle = "${mov.genre} • ${mov.releaseYear} • ${mov.qualityLabel}",
                                 badge = if (mov.accessType == "PAID") "VIP" else "مشاهدة",
                                 imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, mov.posterPath.ifBlank { mov.coverPath }.ifBlank { fb }, token),
-                                showDownload = showDl,
+                                showDownload = showDl && uiState.viewerControl.showDownloadButtons,
                                 isPaidDownload = isPaidDl,
                                 onDownload = { onDownloadMovie(mov) },
                                 onClick = { onPlayMovie(mov) }
@@ -187,7 +213,10 @@ fun CategoryBrowseScreen(
                 }
             }
             "PROGRAMS", "WRESTLING", "VARIETY_COMEDY" -> {
-                val filtered = remember(uiState.programs, category.id) { uiState.programs.filter { it.categoryId == category.id } }
+                val filtered = remember(uiState.programs, category.id, category.slug) {
+                    uiState.programs.filter { it.categoryId == category.id }
+                        .ifEmpty { if (category.slug == "tv_programs") uiState.programs else emptyList() }
+                }
                 LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (filtered.isEmpty()) {
                         item { ViewerEmptyCard(Icons.Default.Tv, "لا توجد برامج", "لا توجد عناصر مضافة في هذا القسم") }
@@ -201,9 +230,9 @@ fun CategoryBrowseScreen(
                             MediaSummaryRowCard(
                                 title = pr.title,
                                 subtitle = "${pr.hostOrParticipants} • ${pr.qualityLabel}",
-                                badge = "تشغيل",
+                                badge = "تفاصيل",
                                 imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, pr.posterPath.ifBlank { fb }, token),
-                                showDownload = showDl,
+                                showDownload = showDl && uiState.viewerControl.showDownloadButtons,
                                 isPaidDownload = isPaidDl,
                                 onDownload = { onDownloadProgram(pr) },
                                 onClick = { onPlayProgram(pr) }
@@ -212,9 +241,10 @@ fun CategoryBrowseScreen(
                     }
                 }
             }
-            "LIVE_TV" -> {
-                val filtered = remember(uiState.liveChannels, category.id) {
-                    uiState.liveChannels.filter { it.isStreamingEnabled && (it.categoryId == category.id || category.id == 0L) }
+            "LIVE", "LIVE_TV" -> {
+                val filtered = remember(uiState.liveChannels, category.id, category.slug) {
+                    uiState.liveChannels.filter { it.categoryId == category.id }
+                        .ifEmpty { uiState.liveChannels }
                 }
                 LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (filtered.isEmpty()) {
@@ -225,7 +255,7 @@ fun CategoryBrowseScreen(
                             MediaSummaryRowCard(
                                 title = ch.name,
                                 subtitle = "${ch.categoryGroup} • ${ch.qualityLabel}",
-                                badge = "مباشر LIVE",
+                                badge = if (ch.isStreamingEnabled) "مباشر LIVE" else "جاهز",
                                 imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, ch.logoPath.ifBlank { fb }, token),
                                 onClick = { onPlayChannel(ch) }
                             )
@@ -234,7 +264,10 @@ fun CategoryBrowseScreen(
                 }
             }
             "QURAN", "AUDIO" -> {
-                val filtered = remember(uiState.audioFiles, category.id) { uiState.audioFiles.filter { it.categoryId == category.id } }
+                val filtered = remember(uiState.audioFiles, category.id, category.slug) {
+                    uiState.audioFiles.filter { it.categoryId == category.id }
+                        .ifEmpty { if (category.slug == "audio") uiState.audioFiles else emptyList() }
+                }
                 LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (filtered.isEmpty()) {
                         item { ViewerEmptyCard(Icons.Default.Headphones, "لا توجد صوتيات", "المكتبة الصوتية فارغة حالياً") }
@@ -250,7 +283,7 @@ fun CategoryBrowseScreen(
                                 subtitle = "${au.artistOrReciter} • ${au.albumOrSurah}",
                                 badge = "استماع",
                                 imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, au.coverPath.ifBlank { fb }, token),
-                                showDownload = showDl,
+                                showDownload = showDl && uiState.viewerControl.showDownloadButtons,
                                 isPaidDownload = isPaidDl,
                                 onDownload = { onDownloadAudio(au) },
                                 onClick = { onPlayAudio(au) }
@@ -260,14 +293,17 @@ fun CategoryBrowseScreen(
                 }
             }
             "BOOKS", "CULTURAL_LIBRARY" -> {
-                val filtered = remember(uiState.books, category.id) { uiState.books.filter { it.categoryId == category.id } }
+                val filtered = remember(uiState.books, category.id, category.slug) {
+                    uiState.books.filter { it.categoryId == category.id }
+                        .ifEmpty { if (category.slug == "books") uiState.books else emptyList() }
+                }
                 LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (filtered.isEmpty()) {
                         item { ViewerEmptyCard(Icons.AutoMirrored.Filled.LibraryBooks, "لا توجد كتب", "لم تتم إضافة كتب لهذا القسم") }
                     } else {
                         items(filtered, key = { it.id }) { book ->
                             val prog = uiState.downloadProgressMap["BOOK_${book.id}"]
-                            ViewerGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            ViewerGlassCard(modifier = Modifier.fillMaxWidth().clickable { onOpenBook(book) }) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     val fb = resolveFallbackImagePath(uiState.fallbackImages, "BOOKS")
                                     val coverUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, book.coverPath.ifBlank { fb }, token)
@@ -285,7 +321,7 @@ fun CategoryBrowseScreen(
                                         Text("${book.author} • ${book.fileFormat} • ${formatBytesSize(book.fileSizeBytes)}", style = MaterialTheme.typography.labelSmall, color = SoftSilver)
                                         Text("التحميلات: ${book.downloadCount}", style = MaterialTheme.typography.labelSmall, color = RoyalGoldBright)
                                     }
-                                    if (showDl) {
+                                    if (showDl && uiState.viewerControl.showDownloadButtons) {
                                         Button(
                                             onClick = { onDownloadBook(book) },
                                             colors = ButtonDefaults.buttonColors(containerColor = if (isPaidDl) CinemaRed else RoyalBlueBright),
@@ -322,22 +358,58 @@ fun CategoryBrowseScreen(
                                 uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
                                 appItem.downloadEnabled, appItem.downloadAccessType, appItem.filePath.isNotBlank()
                             )
-                            PlayStoreAppCard(
-                                appItem = appItem,
-                                baseUrl = uiState.baseUrl,
-                                token = token,
-                                fallbackIconPath = resolveFallbackImagePath(uiState.fallbackImages, "APPS"),
-                                showDownload = showDl,
-                                progress = uiState.downloadProgressMap["APP_${appItem.id}"],
-                                onDownload = { onDownloadApp(appItem) }
-                            )
+                            Box(modifier = Modifier.clickable { onOpenApp(appItem) }) {
+                                PlayStoreAppCard(
+                                    appItem = appItem,
+                                    baseUrl = uiState.baseUrl,
+                                    token = token,
+                                    fallbackIconPath = resolveFallbackImagePath(uiState.fallbackImages, "APPS"),
+                                    showDownload = showDl && uiState.viewerControl.showDownloadButtons,
+                                    progress = uiState.downloadProgressMap["APP_${appItem.id}"],
+                                    onDownload = { onDownloadApp(appItem) }
+                                )
+                            }
                         }
                     }
                 }
             }
             else -> {
-                Box(modifier = Modifier.padding(16.dp)) {
-                    ViewerEmptyCard(Icons.Default.FolderOpen, category.title, "اختر قسماً آخر للاستعراض")
+                // Smart fallback: show any items matching this categoryId across all collections
+                val fbSeries = uiState.series.filter { it.categoryId == category.id }
+                val fbMovies = uiState.movies.filter { it.categoryId == category.id }
+                val fbPrograms = uiState.programs.filter { it.categoryId == category.id }
+                val fbChannels = uiState.liveChannels.filter { it.categoryId == category.id }
+                val fbAudio = uiState.audioFiles.filter { it.categoryId == category.id }
+                val fbBooks = uiState.books.filter { it.categoryId == category.id }
+                val fbApps = uiState.androidApps.filter { it.categoryId == category.id }
+                val isEmptyAll = fbSeries.isEmpty() && fbMovies.isEmpty() && fbPrograms.isEmpty() &&
+                    fbChannels.isEmpty() && fbAudio.isEmpty() && fbBooks.isEmpty() && fbApps.isEmpty()
+                LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isEmptyAll) {
+                        item { ViewerEmptyCard(Icons.Default.FolderOpen, category.title, "لا يوجد محتوى مضاف داخل هذا القسم حالياً") }
+                    } else {
+                        items(fbSeries, key = { "fbs_${it.id}" }) { ser ->
+                            MediaSummaryRowCard(ser.title, ser.genre, "مسلسل", LoungeApiClient.buildAssetUrl(uiState.baseUrl, ser.posterPath, token)) { onOpenSeries(ser) }
+                        }
+                        items(fbMovies, key = { "fbm_${it.id}" }) { mov ->
+                            MediaSummaryRowCard(mov.title, mov.genre, "فيلم", LoungeApiClient.buildAssetUrl(uiState.baseUrl, mov.posterPath, token)) { onPlayMovie(mov) }
+                        }
+                        items(fbPrograms, key = { "fbp_${it.id}" }) { pr ->
+                            MediaSummaryRowCard(pr.title, pr.genre, "برنامج", LoungeApiClient.buildAssetUrl(uiState.baseUrl, pr.posterPath, token)) { onPlayProgram(pr) }
+                        }
+                        items(fbChannels, key = { "fbc_${it.id}" }) { ch ->
+                            MediaSummaryRowCard(ch.name, ch.categoryGroup, if (ch.isStreamingEnabled) "LIVE" else "قناة", LoungeApiClient.buildAssetUrl(uiState.baseUrl, ch.logoPath, token)) { onPlayChannel(ch) }
+                        }
+                        items(fbAudio, key = { "fba_${it.id}" }) { au ->
+                            MediaSummaryRowCard(au.title, au.artistOrReciter, "صوتيات", LoungeApiClient.buildAssetUrl(uiState.baseUrl, au.coverPath, token)) { onPlayAudio(au) }
+                        }
+                        items(fbBooks, key = { "fbb_${it.id}" }) { bk ->
+                            MediaSummaryRowCard(bk.title, bk.author, bk.fileFormat, LoungeApiClient.buildAssetUrl(uiState.baseUrl, bk.coverPath, token)) { onOpenBook(bk) }
+                        }
+                        items(fbApps, key = { "fbap_${it.id}" }) { ap ->
+                            MediaSummaryRowCard(ap.name, ap.subCategory, "APK", LoungeApiClient.buildAssetUrl(uiState.baseUrl, ap.iconPath, token)) { onOpenApp(ap) }
+                        }
+                    }
                 }
             }
         }
@@ -469,125 +541,535 @@ fun SeriesDetailScreen(
     onBack: () -> Unit,
     onToggleFavorite: (Long, String) -> Unit,
     onPlayEpisode: (EpisodeDto, EpisodeDto?) -> Unit,
-    onDownloadEpisode: (EpisodeDto) -> Unit = {}
+    onDownloadEpisode: (EpisodeDto) -> Unit = {},
+    onShareSeries: (String, String) -> Unit = { _, _ -> },
+    onOpenSeries: (SeriesDto) -> Unit = {},
+    onGoHome: () -> Unit = onBack,
+    onOpenSearch: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
     val token = uiState.viewer?.sessionToken.orEmpty()
+    val vc = uiState.viewerControl
     val series = details.series
     val isFav = uiState.favorites.any { it.contentType == "SERIES" && it.contentId == series.id }
     var selectedSeasonId by remember(series.id, details.seasons) {
         mutableLongStateOf(details.seasons.firstOrNull()?.id ?: 0L)
     }
+    var selectedTab by remember(series.id) { mutableIntStateOf(0) } // 0=الحلقات, 1=تفاصيل المسلسل, 2=معلومات إضافية
     val episodesInSeason = remember(details.episodes, selectedSeasonId) {
         val list = if (selectedSeasonId == 0L) details.episodes else details.episodes.filter { it.seasonId == selectedSeasonId }
         list.sortedBy { it.episodeNumber }
     }
+    val similarSeries = remember(uiState.series, series.id, series.categoryId, series.genre) {
+        uiState.series.filter { it.id != series.id }
+            .sortedByDescending {
+                (if (it.categoryId == series.categoryId) 2 else 0) +
+                    (if (it.genre.isNotBlank() && it.genre == series.genre) 1 else 0)
+            }
+            .take(10)
+    }
+    val fb = resolveFallbackImagePath(uiState.fallbackImages, "SERIES")
+    val coverUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.coverPath.ifBlank { series.posterPath }.ifBlank { fb }, token)
+    val posterUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.posterPath.ifBlank { series.coverPath }.ifBlank { fb }, token)
 
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(RoyalBlueDeep, DeepNavyVoid, DeepNavySurface))),
+        contentPadding = PaddingValues(bottom = 30.dp)
+    ) {
+        // Luxury Broadcast Top Wave Bar matching screenshot
         item {
-            Box(modifier = Modifier.fillMaxWidth().height(290.dp).background(DeepNavyCard)) {
-                val fb = resolveFallbackImagePath(uiState.fallbackImages, "SERIES")
-                val coverUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.coverPath.ifBlank { series.posterPath }.ifBlank { fb }, token)
-                if (coverUrl.isNotBlank()) {
-                    AsyncImage(model = ImageRequest.Builder(ctx).data(coverUrl).crossfade(true).build(), contentDescription = series.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                }
-                Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(DeepNavyVoid.copy(alpha = 0.55f), Color.Transparent, DeepNavyVoid))))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(RoyalBlueDeep, RoyalBlueBright, RoyalBlueDeep)))
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 IconButton(
                     onClick = onBack,
-                    modifier = Modifier.statusBarsPadding().padding(12.dp).clip(CircleShape).background(RoyalBlue.copy(alpha = 0.78f))
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(DeepNavyVoid.copy(alpha = 0.45f))
+                        .border(1.dp, CrispWhite.copy(alpha = 0.35f), CircleShape)
                 ) {
-                    Icon(Icons.Default.ArrowForward, contentDescription = "رجوع", tint = CrispWhite)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "رجوع", tint = CrispWhite)
                 }
-                Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                    Text(series.title, style = MaterialTheme.typography.headlineLarge, color = CrispWhite, fontWeight = FontWeight.Black)
-                    Text("${series.genre} • ${series.country} • ${series.releaseYear} • ★ ${series.rating}", style = MaterialTheme.typography.bodySmall, color = RoyalGoldBright)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("ABOTALAL", color = CrispWhite, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
+                    Text("TV", color = CinemaRed, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
                 }
-            }
-        }
-
-        item {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = {
-                            val first = episodesInSeason.firstOrNull()
-                            if (first != null) onPlayEpisode(first, episodesInSeason.getOrNull(1))
-                        },
-                        enabled = episodesInSeason.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("مشاهدة الآن", fontWeight = FontWeight.Black)
-                    }
-                    OutlinedButton(
-                        onClick = { onToggleFavorite(series.id, series.title) },
-                        border = BorderStroke(1.dp, RoyalGoldBright),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Icon(if (isFav) Icons.Default.BookmarkAdded else Icons.Default.BookmarkBorder, contentDescription = null, tint = RoyalGoldBright)
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isFav) "بالمفضلة" else "مفضلة", color = CrispWhite)
-                    }
-                }
-                if (series.description.isNotBlank()) {
-                    ViewerGlassCard {
-                        Text(series.description, style = MaterialTheme.typography.bodyMedium, color = SoftSilver)
-                        if (series.authors.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text("التأليف والإخراج: ${series.authors}", style = MaterialTheme.typography.labelSmall, color = RoyalGoldBright)
-                        }
-                    }
-                }
-                if (details.seasons.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(details.seasons, key = { it.id }) { s ->
-                            FilterChip(
-                                selected = s.id == selectedSeasonId,
-                                onClick = { selectedSeasonId = s.id },
-                                label = { Text(s.title.ifBlank { "الموسم ${s.seasonNumber}" }) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        items(episodesInSeason.indices.toList(), key = { idx -> episodesInSeason[idx].id }) { idx ->
-            val ep = episodesInSeason[idx]
-            val next = episodesInSeason.getOrNull(idx + 1)
-            val (showDl, isPaidDl) = canShowViewerDownloadButton(
-                uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
-                ep.downloadEnabled, ep.downloadAccessType, ep.videoPath.isNotBlank() && !ep.sourceType.equals("YOUTUBE", true)
-            )
-            ViewerGlassCard(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp).clickable { onPlayEpisode(ep, next) }
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(color = CinemaRed, shape = CircleShape, modifier = Modifier.size(40.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = CrispWhite)
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("الحلقة ${ep.episodeNumber}: ${ep.title}", style = MaterialTheme.typography.titleSmall, color = CrispWhite, fontWeight = FontWeight.Black)
-                        Text("${ep.qualityLabel} • ${formatSecondsLabel(ep.durationSec)} • ${ep.viewCount} مشاهدة", style = MaterialTheme.typography.labelSmall, color = SoftSilver)
-                    }
-                    if (showDl) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (vc.showSearchButton) {
                         IconButton(
-                            onClick = { onDownloadEpisode(ep) },
-                            modifier = Modifier.size(48.dp).clip(CircleShape).background(if (isPaidDl) CinemaRed else RoyalGold)
+                            onClick = onOpenSearch,
+                            modifier = Modifier.size(48.dp).clip(CircleShape).background(DeepNavyVoid.copy(alpha = 0.45f))
                         ) {
-                            Icon(
-                                Icons.Default.Download,
-                                contentDescription = "تحميل الحلقة",
-                                tint = if (isPaidDl) CrispWhite else DeepNavyVoid,
-                                modifier = Modifier.size(20.dp)
+                            Icon(Icons.Default.Search, contentDescription = "بحث", tint = CrispWhite)
+                        }
+                    }
+                    IconButton(
+                        onClick = onGoHome,
+                        modifier = Modifier.size(48.dp).clip(CircleShape).background(DeepNavyVoid.copy(alpha = 0.45f))
+                    ) {
+                        Icon(Icons.Default.Home, contentDescription = "الرئيسية", tint = RoyalGoldBright)
+                    }
+                }
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(3.dp).background(Brush.horizontalGradient(listOf(CinemaRed, RoyalGoldBright, CinemaRed))))
+        }
+
+        // Hero Backdrop + Red "مشاهدة الآن" CTA
+        item {
+            Box(modifier = Modifier.fillMaxWidth().height(248.dp).background(DeepNavyCard)) {
+                if (coverUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(ctx).data(coverUrl).crossfade(true).build(),
+                        contentDescription = series.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(DeepNavyVoid.copy(alpha = 0.2f), Color.Transparent, RoyalBlueDeep.copy(alpha = 0.96f)))
+                    )
+                )
+                if (series.isNew) {
+                    Surface(
+                        color = CinemaRed,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, RoyalGoldBright),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
+                    ) {
+                        Text("مضاف حديثاً", color = CrispWhite, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    }
+                }
+                Button(
+                    onClick = {
+                        val first = episodesInSeason.firstOrNull()
+                        if (first != null) onPlayEpisode(first, episodesInSeason.getOrNull(1))
+                    },
+                    enabled = episodesInSeason.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, CrispWhite.copy(alpha = 0.65f)),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp).height(48.dp).testTag("series_hero_watch_btn")
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = CrispWhite)
+                    Spacer(Modifier.width(4.dp))
+                    Text("مشاهدة الآن", fontWeight = FontWeight.Black, color = CrispWhite)
+                }
+            }
+        }
+
+        // Main Luxury Navy Info Panel (Floating Poster + Gold Rating + Metadata Strip + Action Pills)
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color(0xFF0A2463),
+                border = BorderStroke(1.5.dp, Brush.horizontalGradient(listOf(RoyalBlueBright, RoyalGoldBright, RoyalBlueBright))),
+                shadowElevation = 10.dp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 102.dp, height = 148.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(2.dp, CrispWhite.copy(alpha = 0.9f), RoundedCornerShape(14.dp))
+                                .background(DeepNavyElevated)
+                        ) {
+                            if (posterUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(ctx).data(posterUrl).crossfade(true).build(),
+                                    contentDescription = series.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(Icons.Default.LiveTv, contentDescription = null, tint = RoyalGoldBright, modifier = Modifier.align(Alignment.Center).size(36.dp))
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Box(modifier = Modifier.width(3.dp).height(26.dp).background(CinemaRed, RoundedCornerShape(999.dp)))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        series.title,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = CrispWhite,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Icon(Icons.Default.Star, contentDescription = null, tint = RoyalGoldBright, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            if (series.rating > 0f) "${String.format("%.1f", series.rating)} / 10" else "9.0 / 10",
+                                            color = CrispWhite,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Text("(${details.episodes.size} حلقة)", color = SoftSilver, fontSize = 10.sp)
+                                }
+                            }
+
+                            Text(
+                                text = series.description.ifBlank { "مسلسل مميز متاح للمشاهدة والتحميل بجودة عالية عبر استراحة ABOTALAL TV." },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrispWhite.copy(alpha = 0.88f),
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
                             )
+
+                            HorizontalDivider(color = CrispWhite.copy(alpha = 0.16f))
+
+                            // Metadata strip with vertical dividers (matching screenshot)
+                            val metaCols = listOf(
+                                Triple(Icons.Default.Layers, "المواسم", "${details.seasons.size.coerceAtLeast(series.seasonsCount)}"),
+                                Triple(Icons.Default.TheaterComedy, "النوع", series.genre.ifBlank { "دراما" }),
+                                Triple(Icons.Default.Public, "الدولة", series.country.ifBlank { "عربي" }),
+                                Triple(Icons.Default.Translate, "اللغة", series.language.ifBlank { series.translationType }),
+                                Triple(Icons.Default.CalendarMonth, "العام", "${series.releaseYear}")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                metaCols.forEachIndexed { idx, (ic, lbl, valTxt) ->
+                                    if (idx > 0) {
+                                        Box(modifier = Modifier.width(1.dp).height(34.dp).background(CrispWhite.copy(alpha = 0.2f)))
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                        Icon(ic, contentDescription = null, tint = RoyalGoldBright, modifier = Modifier.size(15.dp))
+                                        Text(lbl, color = SoftSilver, fontSize = 9.sp, maxLines = 1)
+                                        Text(valTxt, color = CrispWhite, fontWeight = FontWeight.Black, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (series.authors.isNotBlank()) {
+                        Text(
+                            "المؤلفون: ${series.authors}   |   الأجزاء: ${details.seasons.size.coerceAtLeast(series.seasonsCount)} أجزاء",
+                            color = RoyalGoldBright,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // 3 Pill Buttons: مشاهدة الآن | مشاركة | إضافة إلى المفضلة
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                val first = episodesInSeason.firstOrNull()
+                                if (first != null) onPlayEpisode(first, episodesInSeason.getOrNull(1))
+                            },
+                            enabled = episodesInSeason.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, CrispWhite.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1.2f).height(48.dp)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("مشاهدة الآن", fontWeight = FontWeight.Black, maxLines = 1)
+                        }
+                        if (vc.showShareButtons) {
+                            Button(
+                                onClick = { onShareSeries(series.title, "${series.title}\n${series.description}\nعبر استراحة ABOTALAL TV") },
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, CrispWhite.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(0.9f).height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "مشاركة", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("مشاركة", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        if (vc.showFavoritesButton) {
+                            Button(
+                                onClick = { onToggleFavorite(series.id, series.title) },
+                                colors = ButtonDefaults.buttonColors(containerColor = if (isFav) RoyalGold else RoyalBlueDeep),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, RoyalGoldBright),
+                                modifier = Modifier.weight(1.05f).height(48.dp)
+                            ) {
+                                Icon(
+                                    if (isFav) Icons.Default.BookmarkAdded else Icons.Default.BookmarkBorder,
+                                    contentDescription = "المفضلة",
+                                    tint = if (isFav) DeepNavyVoid else RoyalGoldBright,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    if (isFav) "بالمفضلة" else "المفضلة",
+                                    color = if (isFav) DeepNavyVoid else CrispWhite,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Luxury White/Red Segmented Tab Bar matching screenshot
+        item {
+            val tabs = listOf(
+                Triple("الحلقات", Icons.Default.PlayArrow, 0),
+                Triple("تفاصيل المسلسل", Icons.Default.Info, 1),
+                Triple("معلومات إضافية", Icons.Default.FormatListBulleted, 2)
+            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = CrispWhite,
+                shadowElevation = 5.dp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(3.dp)) {
+                    tabs.forEach { (label, icon, idx) ->
+                        val active = selectedTab == idx
+                        Surface(
+                            onClick = { selectedTab = idx },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) CinemaRed else Color.Transparent,
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(icon, contentDescription = null, tint = if (active) CrispWhite else RoyalBlueDeep, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(label, color = if (active) CrispWhite else RoyalBlueDeep, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        when (selectedTab) {
+            0 -> {
+                if (details.seasons.size > 1) {
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(details.seasons, key = { it.id }) { s ->
+                                val active = s.id == selectedSeasonId
+                                Surface(
+                                    onClick = { selectedSeasonId = s.id },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) CinemaRed else Color(0xFF071B4C),
+                                    border = BorderStroke(1.dp, if (active) RoyalGoldBright else RoyalBlueBright)
+                                ) {
+                                    Text(
+                                        s.title.ifBlank { "الموسم ${s.seasonNumber}" },
+                                        color = CrispWhite,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF071B4C),
+                        border = BorderStroke(1.dp, RoyalBlueBright.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = RoyalGoldBright, modifier = Modifier.size(19.dp))
+                                Text("الحلقات المتاحة (${episodesInSeason.size})", color = CrispWhite, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                            }
+
+                            if (episodesInSeason.isEmpty()) {
+                                ViewerEmptyCard(Icons.Default.VideoLibrary, "لا توجد حلقات في هذا الموسم", "ستظهر الحلقات فور إضافتها من الإدارة")
+                            } else {
+                                episodesInSeason.forEachIndexed { idx, ep ->
+                                    val next = episodesInSeason.getOrNull(idx + 1)
+                                    val (showDl, isPaidDl) = canShowViewerDownloadButton(
+                                        uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
+                                        ep.downloadEnabled, ep.downloadAccessType,
+                                        ep.videoPath.isNotBlank() && !ep.sourceType.equals("YOUTUBE", true)
+                                    )
+                                    val epThumb = LoungeApiClient.buildAssetUrl(
+                                        uiState.baseUrl,
+                                        ep.thumbnailPath.ifBlank { series.posterPath }.ifBlank { fb },
+                                        token
+                                    )
+                                    Surface(
+                                        onClick = { onPlayEpisode(ep, next) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = DeepNavyCard,
+                                        border = BorderStroke(1.dp, RoyalBlueBright.copy(alpha = 0.55f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(104.dp, 64.dp).clip(RoundedCornerShape(10.dp)).background(DeepNavyElevated)
+                                            ) {
+                                                if (epThumb.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(ctx).data(epThumb).crossfade(true).build(),
+                                                        contentDescription = ep.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                Box(modifier = Modifier.fillMaxSize().background(DeepNavyVoid.copy(alpha = 0.35f)))
+                                                Surface(color = CinemaRed, shape = CircleShape, modifier = Modifier.align(Alignment.Center).size(30.dp)) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = CrispWhite, modifier = Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    "الحلقة ${ep.episodeNumber}: ${ep.title}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = CrispWhite,
+                                                    fontWeight = FontWeight.Black,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    "${ep.qualityLabel} • ${formatSecondsLabel(ep.durationSec)} • ${ep.viewCount} مشاهدة",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = RoyalGoldBright
+                                                )
+                                            }
+                                            if (vc.showDownloadButtons && showDl) {
+                                                IconButton(
+                                                    onClick = { onDownloadEpisode(ep) },
+                                                    modifier = Modifier.size(48.dp).clip(CircleShape).background(if (isPaidDl) CinemaRed else RoyalGold)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Download,
+                                                        contentDescription = "تحميل الحلقة",
+                                                        tint = if (isPaidDl) CrispWhite else DeepNavyVoid,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            1 -> item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF071B4C),
+                    border = BorderStroke(1.dp, RoyalBlueBright.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("قصة المسلسل وتفاصيله", color = RoyalGoldBright, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                        Text(series.description.ifBlank { "لا يوجد وصف تفصيلي بعد." }, color = CrispWhite.copy(alpha = 0.92f), style = MaterialTheme.typography.bodyMedium)
+                        if (series.authors.isNotBlank()) {
+                            Text("المؤلفون / الإخراج: ${series.authors}", color = RoyalGoldBright, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            else -> item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF071B4C),
+                    border = BorderStroke(1.dp, RoyalBlueBright.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("معلومات إضافية", color = RoyalGoldBright, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                        listOf(
+                            "التصنيف الفرعي" to series.subCategory.ifBlank { "عام" },
+                            "النوع" to series.genre.ifBlank { "دراما" },
+                            "الدولة" to series.country.ifBlank { "غير محدد" },
+                            "اللغة / الدبلجة" to series.translationType,
+                            "عام الإصدار" to series.releaseYear.toString(),
+                            "عدد المواسم" to details.seasons.size.coerceAtLeast(series.seasonsCount).toString(),
+                            "عدد الحلقات" to details.episodes.size.toString(),
+                            "حالة الوصول" to if (series.accessType == "PAID") "مشتركين VIP" else "مجاني للجميع"
+                        ).forEach { (k, v) ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(k, color = SoftSilver, style = MaterialTheme.typography.bodySmall)
+                                Text(v, color = CrispWhite, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                            }
+                            HorizontalDivider(color = CrispWhite.copy(alpha = 0.1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Similar Series Carousel matching screenshot
+        if (similarSeries.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF071B4C),
+                    border = BorderStroke(1.dp, RoyalBlueBright.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = RoyalGoldBright, modifier = Modifier.size(20.dp))
+                            Text("مسلسلات مشابهة", color = CrispWhite, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(similarSeries, key = { it.id }) { sim ->
+                                PosterTileCard(
+                                    title = sim.title,
+                                    badge = if (sim.isNew) "جديد" else "★ ${String.format("%.1f", sim.rating.takeIf { it > 0f } ?: 8.5f)}",
+                                    subtitle = sim.genre,
+                                    imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, sim.posterPath.ifBlank { sim.coverPath }.ifBlank { fb }, token),
+                                    cardWidth = 118.dp,
+                                    imageHeight = 158.dp,
+                                    onClick = { onOpenSeries(sim) }
+                                )
+                            }
                         }
                     }
                 }

@@ -71,6 +71,60 @@ data class FallbackImagesConfig(
 )
 
 @Serializable
+data class StudioScheduleItem(
+    val id: String = "",
+    val title: String = "",
+    val sourceType: String = "LOCAL_VIDEO",
+    val sourceUrl: String = "",
+    val localPath: String = "",
+    val durationSec: Int = 0,
+    val enabled: Boolean = true
+)
+
+@Serializable
+data class ViewerSectionControlConfig(
+    val slug: String = "",
+    val customTitle: String = "",
+    val isVisibleOnHome: Boolean = true,
+    val isVisibleInDirectory: Boolean = true,
+    val homeItemLimit: Int = 10,
+    val layoutStyle: String = "HORIZONTAL",
+    val sortOrder: Int = 0
+)
+
+@Serializable
+data class ViewerAppControlConfig(
+    val portalWelcomeTitle: String = "أهلاً بكم في استراحة ABOTALAL TV",
+    val portalWelcomeSubtitle: String = "منصة ترفيهية محلية فائقة الجودة عبر شبكة Wi-Fi",
+    val showEnterLoungeBtn: Boolean = true,
+    val enterLoungeBtnLabel: String = "الدخول إلى الاستراحة",
+    val showLoginBtn: Boolean = true,
+    val loginBtnLabel: String = "دخول المشتركين",
+    val showRegisterBtn: Boolean = true,
+    val registerBtnLabel: String = "الاشتراك في الاستراحة",
+    val portalButtonOrder: List<String> = listOf("ENTER", "LOGIN", "REGISTER"),
+    val showSearchButton: Boolean = true,
+    val showNotificationsButton: Boolean = true,
+    val showFavoritesButton: Boolean = true,
+    val showDownloadButtons: Boolean = true,
+    val showShareButtons: Boolean = true,
+    val showHeroSliderOnHome: Boolean = true,
+    val showCategoriesBarOnHome: Boolean = true,
+    val showLiveBadgeOnHome: Boolean = true,
+    val showRatingsOnCards: Boolean = true,
+    val showBadgesOnCards: Boolean = true,
+    val compactHomeCards: Boolean = false,
+    val allowGuestWatch: Boolean = true,
+    val allowGuestDownload: Boolean = true,
+    val showAnnouncementBar: Boolean = false,
+    val announcementBarText: String = "",
+    val announcementBarColorHex: String = "#DC2626",
+    val defaultHomeItemsPerSection: Int = 10,
+    val sections: List<ViewerSectionControlConfig> = emptyList(),
+    val revision: Long = 0L
+)
+
+@Serializable
 data class LiveStudioOverlayConfig(
     val studioChannelId: Long = 0L,
     val studioTitle: String = "بث استوديو ABOTALAL TV المباشر",
@@ -109,7 +163,12 @@ data class LiveStudioOverlayConfig(
     val overlayMediaPath: String = "",
     val overlayMediaVolume: Float = 0.7f,
     val overlayMediaPosition: String = "BOTTOM_LEFT",
-    val overlayMediaSizeDp: Int = 120
+    val overlayMediaSizeDp: Int = 120,
+    val scheduleQueue: List<StudioScheduleItem> = emptyList(),
+    val activeScheduleIndex: Int = -1,
+    val scheduleAutoAdvance: Boolean = true,
+    val scheduleLoopEnabled: Boolean = true,
+    val studioRevision: Long = 0L
 )
 
 @Serializable
@@ -425,6 +484,7 @@ data class BootstrapResponse(
     val iconConfig: LoungeIconConfig = LoungeIconConfig(),
     val fallbackImages: FallbackImagesConfig = FallbackImagesConfig(),
     val studioOverlay: LiveStudioOverlayConfig = LiveStudioOverlayConfig(),
+    val viewerControl: ViewerAppControlConfig = ViewerAppControlConfig(),
     val downloadsGlobalEnabled: Boolean = true,
     val downloadsDefaultMode: String = "FREE",
     val categories: List<CategoryDto> = emptyList(),

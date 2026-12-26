@@ -109,7 +109,19 @@ private fun ViewerAppRoot(
     var currentTab by remember { mutableStateOf(LoungeTab.HOME) }
     var selectedCategory by remember { mutableStateOf<CategoryDto?>(null) }
     var activeSeriesId by remember { mutableStateOf<Long?>(null) }
+    var activeContentDetail by remember { mutableStateOf<ViewerContentDetailTarget?>(null) }
     var activePlayable by remember { mutableStateOf<PlayableItem?>(null) }
+
+    val shareText: (String, String) -> Unit = { title, body ->
+        runCatching {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            ctx.startActivity(Intent.createChooser(sendIntent, "مشاركة عبر"))
+        }
+    }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -358,7 +370,66 @@ private fun ViewerAppRoot(
                                         fallbackRelPath = ep.videoPath,
                                         suggestedExt = "mp4"
                                     )
+                                },
+                                onShareSeries = shareText,
+                                onOpenSeries = { sim ->
+                                    activeSeriesId = sim.id
+                                    viewModel.loadSeriesDetails(sim.id, sim.title, sim.subCategory)
+                                },
+                                onGoHome = {
+                                    activeSeriesId = null
+                                    selectedCategory = null
+                                    currentTab = LoungeTab.HOME
+                                },
+                                onOpenSearch = {
+                                    activeSeriesId = null
+                                    selectedCategory = null
+                                    currentTab = LoungeTab.SEARCH
                                 }
+                            )
+                        }
+                        return
+                    }
+
+                    if (activeContentDetail != null) {
+                        val detail = activeContentDetail!!
+                        ViewerLuxuryBackground {
+                            ContentDetailScreen(
+                                target = detail,
+                                uiState = uiState,
+                                onBack = { activeContentDetail = null },
+                                onGoHome = {
+                                    activeContentDetail = null
+                                    selectedCategory = null
+                                    currentTab = LoungeTab.HOME
+                                },
+                                onOpenSearch = {
+                                    activeContentDetail = null
+                                    selectedCategory = null
+                                    currentTab = LoungeTab.SEARCH
+                                },
+                                onToggleFavorite = { cType, cId, cTitle ->
+                                    viewModel.toggleFavorite(cType, cId, cTitle)
+                                },
+                                onShare = shareText,
+                                onPlayMovie = { mov ->
+                                    viewModel.requestPlayContent(mov.title, "MOVIE", mov.id, mov.videoPath, mov.videoUrl, mov.sourceType, mov.subtitlePath, mov.categoryId, subCategory = mov.subCategory, downloadEnabled = mov.downloadEnabled, downloadAccessType = mov.downloadAccessType)
+                                },
+                                onDownloadMovie = { mov -> viewModel.startLuxuryDownload("MOVIE", mov.id, mov.title, mov.videoPath, "mp4") },
+                                onPlayProgram = { pr ->
+                                    viewModel.requestPlayContent(pr.title, "PROGRAM", pr.id, pr.videoPath, pr.videoUrl, pr.sourceType, categoryId = pr.categoryId, downloadEnabled = pr.downloadEnabled, downloadAccessType = pr.downloadAccessType)
+                                },
+                                onDownloadProgram = { pr -> viewModel.startLuxuryDownload("PROGRAM", pr.id, pr.title, pr.videoPath, "mp4") },
+                                onPlayChannel = { ch ->
+                                    viewModel.requestPlayContent(ch.name, "CHANNEL", ch.id, "", ch.streamUrl, ch.sourceType, categoryId = ch.categoryId)
+                                },
+                                onPlayAudio = { au ->
+                                    viewModel.requestPlayContent(au.title, "AUDIO", au.id, au.audioPath, au.audioUrl, au.sourceType, categoryId = au.categoryId, downloadEnabled = au.downloadEnabled, downloadAccessType = au.downloadAccessType)
+                                },
+                                onDownloadAudio = { au -> viewModel.startLuxuryDownload("AUDIO", au.id, au.title, au.audioPath, "mp3") },
+                                onDownloadBook = { b -> viewModel.downloadBookFile(b) },
+                                onDownloadApp = { a -> viewModel.downloadAppFile(a) },
+                                onOpenRelated = { nextDetail -> activeContentDetail = nextDetail }
                             )
                         }
                         return
@@ -376,17 +447,34 @@ private fun ViewerAppRoot(
                                     viewModel.loadSeriesDetails(ser.id, ser.title, ser.subCategory)
                                 },
                                 onPlayMovie = { mov ->
-                                    viewModel.requestPlayContent(mov.title, "MOVIE", mov.id, mov.videoPath, mov.videoUrl, mov.sourceType, mov.subtitlePath, mov.categoryId, subCategory = mov.subCategory, downloadEnabled = mov.downloadEnabled, downloadAccessType = mov.downloadAccessType)
+                                    activeContentDetail = ViewerContentDetailTarget.MovieDetail(mov)
                                 },
                                 onPlayProgram = { pr ->
-                                    viewModel.requestPlayContent(pr.title, "PROGRAM", pr.id, pr.videoPath, pr.videoUrl, pr.sourceType, categoryId = pr.categoryId, downloadEnabled = pr.downloadEnabled, downloadAccessType = pr.downloadAccessType)
+                                    activeContentDetail = ViewerContentDetailTarget.ProgramDetail(pr)
                                 },
                                 onPlayChannel = { ch ->
-                                    viewModel.requestPlayContent(ch.name, "CHANNEL", ch.id, "", ch.streamUrl, ch.sourceType, categoryId = ch.categoryId)
+                                    activeContentDetail = ViewerContentDetailTarget.ChannelDetail(ch)
                                 },
                                 onPlayAudio = { au ->
-                                    viewModel.requestPlayContent(au.title, "AUDIO", au.id, au.audioPath, au.audioUrl, au.sourceType, categoryId = au.categoryId, downloadEnabled = au.downloadEnabled, downloadAccessType = au.downloadAccessType)
+                                    activeContentDetail = ViewerContentDetailTarget.AudioDetail(au)
                                 },
+                                onPlayRecentEpisode = { rec ->
+                                    val ep = rec.episode
+                                    viewModel.requestPlayContent(
+                                        title = "${rec.seriesTitle} - ح${ep.episodeNumber}: ${ep.title}",
+                                        contentType = "EPISODE",
+                                        contentId = ep.id,
+                                        localFilePath = ep.videoPath,
+                                        remoteUrl = ep.videoUrl,
+                                        sourceType = ep.sourceType,
+                                        subtitlePath = ep.subtitlePath,
+                                        subCategory = rec.seriesSubCategory,
+                                        downloadEnabled = ep.downloadEnabled,
+                                        downloadAccessType = ep.downloadAccessType
+                                    )
+                                },
+                                onOpenBook = { b -> activeContentDetail = ViewerContentDetailTarget.BookDetail(b) },
+                                onOpenApp = { a -> activeContentDetail = ViewerContentDetailTarget.AppDetail(a) },
                                 onDownloadBook = { b -> viewModel.downloadBookFile(b) },
                                 onDownloadApp = { a -> viewModel.downloadAppFile(a) },
                                 onDownloadMovie = { m -> viewModel.startLuxuryDownload("MOVIE", m.id, m.title, m.videoPath, "mp4") },
@@ -473,10 +561,22 @@ private fun ViewerAppRoot(
                                             )
                                         },
                                         onPlayMovie = { mov ->
-                                            viewModel.requestPlayContent(mov.title, "MOVIE", mov.id, mov.videoPath, mov.videoUrl, mov.sourceType, mov.subtitlePath, mov.categoryId, subCategory = mov.subCategory)
+                                            activeContentDetail = ViewerContentDetailTarget.MovieDetail(mov)
                                         },
                                         onPlayChannel = { ch ->
-                                            viewModel.requestPlayContent(ch.name, "CHANNEL", ch.id, "", ch.streamUrl, ch.sourceType, categoryId = ch.categoryId)
+                                            activeContentDetail = ViewerContentDetailTarget.ChannelDetail(ch)
+                                        },
+                                        onPlayProgram = { pr ->
+                                            activeContentDetail = ViewerContentDetailTarget.ProgramDetail(pr)
+                                        },
+                                        onPlayAudio = { au ->
+                                            activeContentDetail = ViewerContentDetailTarget.AudioDetail(au)
+                                        },
+                                        onOpenBook = { b ->
+                                            activeContentDetail = ViewerContentDetailTarget.BookDetail(b)
+                                        },
+                                        onOpenApp = { a ->
+                                            activeContentDetail = ViewerContentDetailTarget.AppDetail(a)
                                         },
                                         onHeroSlideAction = { slide ->
                                             if (slide.contentType == "SERIES" && slide.contentId > 0) {
@@ -484,7 +584,7 @@ private fun ViewerAppRoot(
                                                 viewModel.loadSeriesDetails(slide.contentId, slide.title)
                                             } else if (slide.contentType == "MOVIE" && slide.contentId > 0) {
                                                 uiState.movies.firstOrNull { it.id == slide.contentId }?.let { mov ->
-                                                    viewModel.requestPlayContent(mov.title, "MOVIE", mov.id, mov.videoPath, mov.videoUrl, mov.sourceType, mov.subtitlePath, mov.categoryId)
+                                                    activeContentDetail = ViewerContentDetailTarget.MovieDetail(mov)
                                                 }
                                             }
                                         }
@@ -504,10 +604,10 @@ private fun ViewerAppRoot(
                                             viewModel.loadSeriesDetails(ser.id, ser.title, ser.subCategory)
                                         },
                                         onPlayMovie = { mov ->
-                                            viewModel.requestPlayContent(mov.title, "MOVIE", mov.id, mov.videoPath, mov.videoUrl, mov.sourceType, mov.subtitlePath, mov.categoryId)
+                                            activeContentDetail = ViewerContentDetailTarget.MovieDetail(mov)
                                         },
                                         onPlayProgram = { pr ->
-                                            viewModel.requestPlayContent(pr.title, "PROGRAM", pr.id, pr.videoPath, pr.videoUrl, pr.sourceType, categoryId = pr.categoryId)
+                                            activeContentDetail = ViewerContentDetailTarget.ProgramDetail(pr)
                                         }
                                     )
                                     LoungeTab.NOTIFS_FAV -> NotificationsAndFavoritesScreen(
