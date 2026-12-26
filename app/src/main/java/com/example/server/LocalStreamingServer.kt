@@ -47,7 +47,8 @@ class LocalStreamingServer(
     private val repository: AbotalalRepository,
     private val storageManager: LocalStorageManager,
     private val securityManager: SecurityManager,
-    private val networkInfoProvider: NetworkInfoProvider
+    private val networkInfoProvider: NetworkInfoProvider,
+    private val screenBroadcastManager: ScreenBroadcastManager? = null
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -77,10 +78,11 @@ class LocalStreamingServer(
         }
 
         val settings = repository.getServerSettingsSnapshot()
-        val port = (requestedPort ?: settings.httpPort).coerceIn(1024, 65535)
+        val rawPort = requestedPort ?: settings.httpPort
+        val port = if (rawPort == 80) 80 else rawPort.coerceIn(1024, 65535)
         val net = networkInfoProvider.getNetworkStatus()
         val effectiveHost = settings.customHostIp.trim().ifBlank { net.localIpv4 }
-        val effectiveUrl = buildLoungeUrl(effectiveHost, port, settings.customLoungeAlias)
+        val effectiveUrl = buildLoungeUrl(effectiveHost, port, settings.customLoungeAlias, settings.includePortInUrl)
 
         _status.value = _status.value.copy(
             isStarting = true,
@@ -118,12 +120,17 @@ class LocalStreamingServer(
             newStatus
         }.onFailure { err ->
             serverEngine = null
+            val friendlyMsg = if (port < 1024) {
+                "نظام Android يمنع الربط المباشر على المنفذ $port بدون صلاحيات Root. استخدم المنفذ 8080 مع تفعيل تحويل NAT (80 -> 8080) في MikroTik للوصول بدون بورت."
+            } else {
+                err.localizedMessage ?: "تعذر تشغيل الخادم على المنفذ $port"
+            }
             _status.value = _status.value.copy(
                 isRunning = false,
                 isStarting = false,
-                lastError = err.localizedMessage ?: "تعذر تشغيل الخادم على المنفذ $port"
+                lastError = friendlyMsg
             )
-            repository.logActivity("خطأ تشغيل الخادم", err.localizedMessage ?: "فشل التشغيل", level = "ERROR")
+            repository.logActivity("خطأ تشغيل الخادم", friendlyMsg, level = "ERROR")
         }
     }
 
@@ -140,7 +147,7 @@ class LocalStreamingServer(
         val net = networkInfoProvider.getNetworkStatus()
         val cfg = repository.getServerSettingsSnapshot()
         val effectiveHost = cfg.customHostIp.trim().ifBlank { net.localIpv4 }
-        val effectiveUrl = buildLoungeUrl(effectiveHost, _status.value.port, cfg.customLoungeAlias)
+        val effectiveUrl = buildLoungeUrl(effectiveHost, _status.value.port, cfg.customLoungeAlias, cfg.includePortInUrl)
         val stopped = ServerRuntimeStatus(
             isRunning = false,
             isStarting = false,
@@ -173,7 +180,7 @@ class LocalStreamingServer(
                 val effectiveHost = cfg.customHostIp.trim().ifBlank { net.localIpv4 }
                 _status.value = _status.value.copy(
                     localIp = effectiveHost,
-                    loungeUrl = buildLoungeUrl(effectiveHost, port, cfg.customLoungeAlias),
+                    loungeUrl = buildLoungeUrl(effectiveHost, port, cfg.customLoungeAlias, cfg.includePortInUrl),
                     wifiConnected = net.isWifiOrHotspotUp,
                     networkName = net.transportLabel,
                     transferSpeedBytesPerSec = speed,
@@ -184,12 +191,13 @@ class LocalStreamingServer(
         }
     }
 
-    private fun buildLoungeUrl(hostIp: String, port: Int, alias: String): String {
+    fun buildLoungeUrl(hostIp: String, port: Int, alias: String, includePort: Boolean = true): String {
         val cleanAlias = alias.trim()
+        val showPort = includePort && port != 80
         return when {
             cleanAlias.startsWith("http://", ignoreCase = true) || cleanAlias.startsWith("https://", ignoreCase = true) -> cleanAlias
-            cleanAlias.isNotBlank() -> "http://$cleanAlias:$port"
-            else -> "http://$hostIp:$port"
+            cleanAlias.isNotBlank() -> if (showPort) "http://$cleanAlias:$port" else "http://$cleanAlias"
+            else -> if (showPort) "http://$hostIp:$port" else "http://$hostIp"
         }
     }
 
@@ -227,15 +235,28 @@ class LocalStreamingServer(
         val heroSlides = repository.getHeroSlidesSnapshot().filter { it.isActive }.sortedBy { it.sortOrder }
         val epDisplay = repository.getEpisodeDisplaySnapshot()
         val iconCfg = repository.getIconConfigSnapshot()
+        val fallbacks = repository.getFallbackImagesSnapshot()
+        val studioOverlay = repository.getLiveStudioOverlaySnapshot()
         val payload = json.encodeToString(mapOf(
             "identity" to json.encodeToString(identity),
             "occasion" to json.encodeToString(occasion),
             "sliderConfig" to json.encodeToString(sliderCfg),
             "heroSlides" to json.encodeToString(heroSlides),
             "episodeDisplay" to json.encodeToString(epDisplay),
-            "iconConfig" to json.encodeToString(iconCfg)
+            "iconConfig" to json.encodeToString(iconCfg),
+            "fallbackImages" to json.encodeToString(fallbacks),
+            "studioOverlay" to json.encodeToString(studioOverlay)
         ))
         sendToAllSockets(json.encodeToString(WsEnvelope(type = "theme_updated", payloadJson = payload)))
+    }
+
+    suspend fun pushStudioOverlayUpdate() {
+        val studioOverlay = repository.getLiveStudioOverlaySnapshot()
+        sendToAllSockets(
+            json.encodeToString(
+                WsEnvelope(type = "studio_overlay_updated", payloadJson = json.encodeToString(studioOverlay))
+            )
+        )
     }
 
     suspend fun pushViewerAccountUpdate(viewer: ViewerEntity) {
@@ -416,6 +437,8 @@ class LocalStreamingServer(
                 val sliderConfig = repository.getHeroSliderConfigSnapshot()
                 val episodeDisplay = repository.getEpisodeDisplaySnapshot()
                 val iconConfig = repository.getIconConfigSnapshot()
+                val fallbackImages = repository.getFallbackImagesSnapshot()
+                val studioOverlay = repository.getLiveStudioOverlaySnapshot()
                 val categories = repository.getCategoriesSnapshot().filter { it.isVisible && it.isEnabled }.sortedBy { it.sortOrder }
                 val activeNotifs = repository.getAllNotificationsSnapshot().filter {
                     it.isActive &&
@@ -437,6 +460,10 @@ class LocalStreamingServer(
                         sliderConfig = sliderConfig,
                         episodeDisplay = episodeDisplay,
                         iconConfig = iconConfig,
+                        fallbackImages = fallbackImages,
+                        studioOverlay = studioOverlay,
+                        downloadsGlobalEnabled = serverCfg.downloadsGlobalEnabled,
+                        downloadsDefaultMode = serverCfg.downloadsDefaultMode,
                         categories = categories,
                         activeNotifications = activeNotifs
                     )
@@ -638,6 +665,60 @@ class LocalStreamingServer(
                     )
                 }
 
+            // Download permission & metadata check (global + per-content + viewer tier)
+            get("/api/v1/download/check/{type}/{id}") {
+                val contentType = call.parameters["type"]?.uppercase() ?: ""
+                val contentId = call.parameters["id"]?.toLongOrNull() ?: 0L
+                val token = call.request.queryParameters["token"] ?: call.request.headers["X-Session-Token"] ?: ""
+                val viewer = if (token.isNotBlank()) repository.getViewerByToken(token) else null
+                val result = evaluateDownloadAccess(contentType, contentId, viewer, token)
+                val statusCode = if (result.allowed || result.requiresCode) HttpStatusCode.OK else HttpStatusCode.Forbidden
+                call.respond(statusCode, result)
+            }
+
+            // Live Broadcast Studio — Single JPEG Snapshot & MJPEG Live Screen Stream
+            get("/live/studio/frame.jpg") {
+                val frame = screenBroadcastManager?.latestFrame?.value
+                if (frame == null || frame.isEmpty()) {
+                    serveRawDrawable(call, R.drawable.img_hero_lounge, ContentType.Image.JPEG)
+                    return@get
+                }
+                call.response.header(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
+                call.respondBytes(frame, ContentType.Image.JPEG)
+            }
+
+            get("/live/studio/screen.mjpg") {
+                val mgr = screenBroadcastManager
+                if (mgr == null) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, "Live studio screen stream unavailable")
+                    return@get
+                }
+                val boundary = "abotalalframe"
+                call.response.header(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate, pre-check=0, post-check=0")
+                call.response.header(HttpHeaders.Pragma, "no-cache")
+                call.respondBytesWriter(
+                    contentType = ContentType.parse("multipart/x-mixed-replace; boundary=$boundary")
+                ) {
+                    var lastSeq = -1L
+                    while (!isClosedForWrite) {
+                        val seq = mgr.currentFrameSeq
+                        val frame = mgr.latestFrame.value
+                        if (frame != null && frame.isNotEmpty() && seq != lastSeq) {
+                            lastSeq = seq
+                            val header = "--$boundary\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.size}\r\n\r\n"
+                                .toByteArray(Charsets.US_ASCII)
+                            writeFully(header)
+                            writeFully(frame)
+                            writeFully("\r\n".toByteArray(Charsets.US_ASCII))
+                            flush()
+                            bytesInCurrentWindow.addAndGet((header.size + frame.size + 2).toLong())
+                            totalBytesServedSession.addAndGet((header.size + frame.size + 2).toLong())
+                        }
+                        delay(80L)
+                    }
+                }
+            }
+
             // Video/Audio Streaming with HTTP 206 Partial Content (Range Requests) + Remote URL Redirect + Policy Check
             get("/media/stream/{type}/{id}") {
                 val contentType = call.parameters["type"]?.uppercase() ?: ""
@@ -709,13 +790,26 @@ class LocalStreamingServer(
                     call.respond(HttpStatusCode.NotFound, mapOf("error" to "الملف غير موجود"))
                     return@get
                 }
-                if (token.isNotBlank()) {
-                    val viewer = repository.getViewerByToken(token)
-                    if (viewer?.isBlocked == true) {
-                        call.respond(HttpStatusCode.Forbidden, mapOf("error" to "محظور"))
-                        return@get
+                val viewer = if (token.isNotBlank()) repository.getViewerByToken(token) else null
+                if (viewer?.isBlocked == true) {
+                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "محظور"))
+                    return@get
+                }
+                if (download) {
+                    if (contentType != null && contentId != null && contentId > 0L) {
+                        val dlCheck = evaluateDownloadAccess(contentType, contentId, viewer, token)
+                        if (!dlCheck.allowed) {
+                            call.respond(HttpStatusCode.Forbidden, dlCheck)
+                            return@get
+                        }
+                    } else {
+                        val cfg = repository.getServerSettingsSnapshot()
+                        if (!cfg.downloadsGlobalEnabled || cfg.downloadsDefaultMode == "DISABLED") {
+                            call.respond(HttpStatusCode.Forbidden, mapOf("error" to "تم إيقاف التحميل من الإدارة"))
+                            return@get
+                        }
                     }
-                    if (download && viewer != null) {
+                    if (viewer != null) {
                         if (contentType == "APP" && !viewer.canDownloadApps) {
                             call.respond(HttpStatusCode.Forbidden, mapOf("error" to "تم إيقاف صلاحية تحميل التطبيقات لهذا الحساب"))
                             return@get
@@ -1170,43 +1264,152 @@ class LocalStreamingServer(
         val remoteUrl: String,
         val categoryId: Long,
         val accessType: String,
-        val title: String
+        val title: String,
+        val downloadEnabled: Boolean = true,
+        val downloadAccessType: String = "INHERIT",
+        val fileSizeBytes: Long = 0L,
+        val qualityLabel: String = ""
     )
+
+    private suspend fun evaluateDownloadAccess(
+        contentType: String,
+        contentId: Long,
+        viewer: ViewerEntity?,
+        token: String
+    ): DownloadCheckResponse {
+        val serverCfg = repository.getServerSettingsSnapshot()
+        if (!serverCfg.downloadsGlobalEnabled || serverCfg.downloadsDefaultMode == "DISABLED") {
+            return DownloadCheckResponse(
+                allowed = false,
+                reason = "التحميل موقوف حالياً من قبل الإدارة",
+                accessMode = "DISABLED"
+            )
+        }
+        val resolved = resolveContentMedia(contentType, contentId)
+            ?: return DownloadCheckResponse(false, "المحتوى غير موجود", accessMode = "DISABLED")
+
+        if (!resolved.downloadEnabled || resolved.downloadAccessType.equals("DISABLED", ignoreCase = true)) {
+            return DownloadCheckResponse(
+                allowed = false,
+                reason = "تم إيقاف التحميل لهذا المحتوى من الإدارة",
+                accessMode = "DISABLED",
+                fileName = resolved.title
+            )
+        }
+
+        if (viewer?.isBlocked == true) {
+            return DownloadCheckResponse(false, "تم حظر هذا الحساب من الإدارة", accessMode = "DISABLED")
+        }
+        if (contentType == "APP" && viewer != null && !viewer.canDownloadApps) {
+            return DownloadCheckResponse(false, "تم إيقاف صلاحية تحميل التطبيقات لحسابك", accessMode = "DISABLED")
+        }
+        if (contentType == "BOOK" && viewer != null && !viewer.canDownloadBooks) {
+            return DownloadCheckResponse(false, "تم إيقاف صلاحية تحميل الكتب لحسابك", accessMode = "DISABLED")
+        }
+
+        val effectiveMode = when (resolved.downloadAccessType.uppercase()) {
+            "FREE" -> "FREE"
+            "PAID" -> "PAID"
+            else -> serverCfg.downloadsDefaultMode.uppercase().ifBlank { "FREE" }
+        }
+
+        if (effectiveMode == "PAID") {
+            val now = System.currentTimeMillis()
+            val activePaid = viewer != null &&
+                (viewer.subscriptionType == "PAID" || viewer.mikrotikUsername.isNotBlank()) &&
+                (viewer.expiresAt == 0L || now <= viewer.expiresAt)
+            if (!activePaid) {
+                return DownloadCheckResponse(
+                    allowed = false,
+                    reason = "التحميل متاح للمشتركين المدفوعين فقط — فعّل كود الاشتراك أو سجّل دخولك",
+                    requiresCode = true,
+                    accessMode = "PAID",
+                    fileName = resolved.title,
+                    fileSizeBytes = resolved.fileSizeBytes,
+                    qualityLabel = resolved.qualityLabel
+                )
+            }
+        }
+
+        val safeRel = resolved.filePath
+        val localFile = if (safeRel.isNotBlank()) storageManager.resolveFile(safeRel) else null
+        val dlUrl = when {
+            safeRel.isNotBlank() && localFile != null -> {
+                val encPath = java.net.URLEncoder.encode(safeRel, "UTF-8")
+                val encTok = java.net.URLEncoder.encode(token, "UTF-8")
+                "/media/asset?path=$encPath&download=1&type=$contentType&id=$contentId&token=$encTok"
+            }
+            resolved.remoteUrl.isNotBlank() -> resolved.remoteUrl
+            else -> ""
+        }
+        if (dlUrl.isBlank()) {
+            return DownloadCheckResponse(
+                allowed = false,
+                reason = "لا يوجد ملف قابل للتحميل لهذا المحتوى حالياً",
+                accessMode = effectiveMode,
+                fileName = resolved.title
+            )
+        }
+        val size = localFile?.length() ?: resolved.fileSizeBytes
+        val fileName = localFile?.name ?: resolved.title
+        return DownloadCheckResponse(
+            allowed = true,
+            reason = "جاهز للتحميل السريع",
+            requiresCode = false,
+            accessMode = effectiveMode,
+            fileName = fileName,
+            fileSizeBytes = size,
+            qualityLabel = resolved.qualityLabel,
+            downloadUrl = dlUrl
+        )
+    }
 
     private suspend fun resolveContentMedia(type: String, id: Long): ResolvedMedia? {
         return when (type) {
             "SERIES" -> {
                 val s = repository.getSeriesById(id) ?: return null
-                ResolvedMedia("", "", s.categoryId, s.accessType, s.title)
+                ResolvedMedia("", "", s.categoryId, s.accessType, s.title, s.downloadEnabled, s.downloadAccessType)
             }
             "EPISODE" -> {
                 val ep = repository.getEpisodeById(id) ?: return null
                 val series = repository.getSeriesById(ep.seriesId)
-                ResolvedMedia(ep.videoPath, ep.videoUrl, series?.categoryId ?: 0L, ep.accessType, "${series?.title.orEmpty()} - ح${ep.episodeNumber}")
+                val seriesBlocksDownload = series != null && (!series.downloadEnabled || series.downloadAccessType == "DISABLED")
+                val effAccess = if (ep.downloadAccessType == "INHERIT" && series != null) series.downloadAccessType else ep.downloadAccessType
+                ResolvedMedia(
+                    filePath = ep.videoPath,
+                    remoteUrl = ep.videoUrl,
+                    categoryId = series?.categoryId ?: 0L,
+                    accessType = ep.accessType,
+                    title = "${series?.title.orEmpty()} - ح${ep.episodeNumber}",
+                    downloadEnabled = ep.downloadEnabled && !seriesBlocksDownload,
+                    downloadAccessType = effAccess,
+                    fileSizeBytes = ep.fileSizeBytes,
+                    qualityLabel = ep.qualityLabel
+                )
             }
             "MOVIE" -> {
                 val m = repository.getMovieById(id) ?: return null
-                ResolvedMedia(m.videoPath, m.videoUrl, m.categoryId, m.accessType, m.title)
+                ResolvedMedia(m.videoPath, m.videoUrl, m.categoryId, m.accessType, m.title, m.downloadEnabled, m.downloadAccessType, m.fileSizeBytes, m.qualityLabel)
             }
             "PROGRAM" -> {
                 val p = repository.getProgramById(id) ?: return null
-                ResolvedMedia(p.videoPath, p.videoUrl, p.categoryId, p.accessType, p.title)
+                ResolvedMedia(p.videoPath, p.videoUrl, p.categoryId, p.accessType, p.title, p.downloadEnabled, p.downloadAccessType, p.fileSizeBytes, p.qualityLabel)
             }
             "LIVE" -> {
                 val ch = repository.getLiveChannelById(id) ?: return null
-                ResolvedMedia("", ch.streamUrl, ch.categoryId, ch.accessType, ch.name)
+                ResolvedMedia("", ch.streamUrl, ch.categoryId, ch.accessType, ch.name, downloadEnabled = false, downloadAccessType = "DISABLED", qualityLabel = ch.qualityLabel)
             }
             "AUDIO" -> {
                 val a = repository.getAudioById(id) ?: return null
-                ResolvedMedia(a.audioPath, a.audioUrl, a.categoryId, a.accessType, a.title)
+                ResolvedMedia(a.audioPath, a.audioUrl, a.categoryId, a.accessType, a.title, a.downloadEnabled, a.downloadAccessType, a.fileSizeBytes, "MP3")
             }
             "BOOK" -> {
                 val b = repository.getBookById(id) ?: return null
-                ResolvedMedia(b.filePath, "", b.categoryId, b.accessType, b.title)
+                ResolvedMedia(b.filePath, "", b.categoryId, b.accessType, b.title, b.downloadEnabled, b.downloadAccessType, b.fileSizeBytes, b.fileFormat)
             }
             "APP" -> {
                 val app = repository.getAndroidAppById(id) ?: return null
-                ResolvedMedia(app.filePath, "", app.categoryId, app.accessType, app.name)
+                ResolvedMedia(app.filePath, "", app.categoryId, app.accessType, app.name, app.downloadEnabled, app.downloadAccessType, app.fileSizeBytes, "APK v${app.versionName}")
             }
             else -> null
         }

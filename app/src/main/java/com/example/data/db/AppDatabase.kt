@@ -35,7 +35,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SubscriptionCodeEntity::class,
         ViewerBehaviorEventEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -196,6 +196,35 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE series ADD COLUMN youtubePlaylistUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE series ADD COLUMN playlistAutoSyncEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE series ADD COLUMN playlistLastSyncAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE series ADD COLUMN downloadEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE series ADD COLUMN downloadAccessType TEXT NOT NULL DEFAULT 'INHERIT'")
+
+                db.execSQL("ALTER TABLE episodes ADD COLUMN youtubeVideoId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE episodes ADD COLUMN downloadEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE episodes ADD COLUMN downloadAccessType TEXT NOT NULL DEFAULT 'INHERIT'")
+
+                db.execSQL("ALTER TABLE movies ADD COLUMN downloadEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE movies ADD COLUMN downloadAccessType TEXT NOT NULL DEFAULT 'INHERIT'")
+
+                db.execSQL("ALTER TABLE programs ADD COLUMN downloadEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE programs ADD COLUMN downloadAccessType TEXT NOT NULL DEFAULT 'INHERIT'")
+
+                db.execSQL("ALTER TABLE audio_files ADD COLUMN downloadEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE audio_files ADD COLUMN downloadAccessType TEXT NOT NULL DEFAULT 'INHERIT'")
+
+                db.execSQL("ALTER TABLE books ADD COLUMN downloadEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE books ADD COLUMN downloadAccessType TEXT NOT NULL DEFAULT 'INHERIT'")
+
+                db.execSQL("ALTER TABLE android_apps ADD COLUMN downloadEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE android_apps ADD COLUMN downloadAccessType TEXT NOT NULL DEFAULT 'INHERIT'")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -206,7 +235,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "abotalal_tv.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

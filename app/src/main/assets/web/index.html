@@ -189,6 +189,43 @@
     </div>
   </div>
 
+  <!-- Luxury Fast Download Modal -->
+  <div id="download-modal" class="modal-backdrop hidden">
+    <div class="modal-card dl-modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <h3 id="dl-modal-title" style="margin:0;color:var(--gold);font-weight:900;">⬇ جاري تجهيز التحميل</h3>
+          <div id="dl-modal-sub" style="font-size:0.8rem;color:var(--muted);margin-top:2px;">اتصال سريع ومباشر عبر الشبكة المحلية</div>
+        </div>
+        <button class="icon-btn" onclick="cancelOrCloseDownloadModal()" title="إغلاق">✕</button>
+      </div>
+      <div class="dl-stats-grid">
+        <div class="dl-stat-box">
+          <div id="dl-modal-pct" class="dl-stat-val">0%</div>
+          <div class="dl-stat-lbl">النسبة</div>
+        </div>
+        <div class="dl-stat-box">
+          <div id="dl-modal-size" class="dl-stat-val">0 MB</div>
+          <div class="dl-stat-lbl">الحجم المحمّل</div>
+        </div>
+        <div class="dl-stat-box">
+          <div id="dl-modal-speed" class="dl-stat-val">0 MB/s</div>
+          <div class="dl-stat-lbl">السرعة</div>
+        </div>
+      </div>
+      <div class="dl-progress-track dl-progress-glow">
+        <div id="dl-modal-fill" class="dl-progress-fill"></div>
+      </div>
+      <div id="dl-modal-status" class="acc-summary-box" style="text-align:center;font-weight:700;">جاري التحقق من صلاحية التحميل...</div>
+      <div id="dl-modal-feedback" class="acc-feedback hidden"></div>
+      <div class="modal-actions">
+        <button id="dl-modal-auth-btn" class="pill-btn gold hidden" onclick="closeDownloadModalOnly(); openAccountModal('code', 'هذا التحميل يتطلب اشتراكاً مفعلاً');">🔑 تفعيل اشتراك</button>
+        <button id="dl-modal-cancel-btn" class="pill-btn red" onclick="cancelOrCloseDownloadModal()">إلغاء التحميل</button>
+        <button id="dl-modal-close-btn" class="pill-btn accent hidden" onclick="closeDownloadModalOnly()">تم / إغلاق</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Blocked Overlay -->
   <div id="blocked-overlay" class="blocked-overlay hidden">
     <div class="blocked-card">

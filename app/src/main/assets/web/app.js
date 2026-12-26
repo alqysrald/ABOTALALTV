@@ -47,7 +47,9 @@ let state = {
   videoFitMode: "contain",
   playerLocked: false,
   heroTimer: null,
-  heroIndex: 0
+  heroIndex: 0,
+  activeDownloadXhr: null,
+  isLiveStudioPlayerOpen: false
 };
 
 async function initLounge() {
@@ -112,7 +114,11 @@ function applyIdentityAndTheme(identity, occasion, iconCfg, epDisplay) {
   document.getElementById("footer-contact").textContent = id.contactInfo || "";
 
   const logoEl = document.getElementById("brand-logo");
-  logoEl.src = id.logoPath ? `/media/asset?path=${encodeURIComponent(id.logoPath)}` : "/assets/logo-default.jpg";
+  const fallbackGlobal = state.bootstrap?.fallbackImages?.globalFallbackPath;
+  logoEl.src = id.logoPath
+    ? `/media/asset?path=${encodeURIComponent(id.logoPath)}`
+    : (fallbackGlobal ? `/media/asset?path=${encodeURIComponent(fallbackGlobal)}` : "/assets/logo-default.jpg");
+  logoEl.onerror = () => { logoEl.onerror = null; logoEl.src = "/assets/logo-default.jpg"; };
 
   const root = document.documentElement.style;
   if (id.primaryColorHex) root.setProperty("--primary", id.primaryColorHex);
@@ -507,11 +513,13 @@ function renderHome() {
 function renderRecentEpisodeCard(dto) {
   const ep = dto.episode;
   const poster = ep.thumbnailPath || dto.seriesPosterPath || "";
-  const imgSrc = poster ? `/media/asset?path=${encodeURIComponent(poster)}` : "/assets/logo-default.jpg";
+  const fbUrl = getFallbackImageUrl("EPISODES");
+  const imgSrc = poster ? `/media/asset?path=${encodeURIComponent(poster)}` : fbUrl;
+  const dlInfo = getDownloadButtonMeta(ep, Boolean(ep.videoPath));
   return `
     <div class="media-card wide ep-card" onclick="openRecentEpisode(${ep.id}, ${ep.seriesId})">
       <div class="card-poster-wrap">
-        <img src="${imgSrc}" class="card-poster" loading="lazy" alt="${escapeHtml(dto.seriesTitle)}" />
+        <img src="${imgSrc}" class="card-poster" loading="lazy" alt="${escapeHtml(dto.seriesTitle)}" onerror="this.onerror=null;this.src='${fbUrl}'" />
         <div class="card-badges-top">
           <span class="card-tag new">جديد</span>
           <span class="card-tag">${escapeHtml(ep.sourceType || "LOCAL")}</span>
@@ -519,17 +527,21 @@ function renderRecentEpisodeCard(dto) {
       </div>
       <div class="card-body">
         <div class="card-title">${escapeHtml(dto.seriesTitle)} — ح${ep.episodeNumber}</div>
-        <div class="card-meta">${escapeHtml(ep.title)} • ${escapeHtml(dto.translationType || "")}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;">
+          <div class="card-meta" style="margin-top:0;">${escapeHtml(ep.title)} • ${escapeHtml(dto.translationType || "")}</div>
+          ${dlInfo.visible ? `<button class="dl-btn ${dlInfo.isPaid ? "paid" : ""}" onclick="event.stopPropagation(); openFastDownloadModal('EPISODE', ${ep.id}, '${escapeAttr(dto.seriesTitle + " - ح" + ep.episodeNumber)}', '${escapeAttr(ep.videoPath || "")}', 0)">⬇</button>` : ""}
+        </div>
       </div>
     </div>
   `;
 }
 
 function renderAppStoreCard(app) {
-  const iconSrc = app.iconPath ? `/media/asset?path=${encodeURIComponent(app.iconPath)}` : "/assets/logo-default.jpg";
+  const fbUrl = getFallbackImageUrl("APPS");
+  const iconSrc = app.iconPath ? `/media/asset?path=${encodeURIComponent(app.iconPath)}` : fbUrl;
   return `
     <div class="store-card" onclick="openAppDownloadById(${app.id})">
-      <img src="${iconSrc}" class="store-icon" loading="lazy" alt="${escapeHtml(app.name)}" />
+      <img src="${iconSrc}" class="store-icon" loading="lazy" alt="${escapeHtml(app.name)}" onerror="this.onerror=null;this.src='${fbUrl}'" />
       <div class="store-info">
         <div class="store-title-row">
           <span class="store-name">${escapeHtml(app.name)}</span>
@@ -802,7 +814,8 @@ function renderContentCard(sectionType, item, forceWide = false) {
   if (sectionType === "APPS") return renderAppStoreCard(item);
   const title = item.title || item.name || "";
   const poster = item.posterPath || item.logoPath || item.coverPath || item.iconPath || "";
-  const imgSrc = poster ? `/media/asset?path=${encodeURIComponent(poster)}` : "/assets/logo-default.jpg";
+  const fbUrl = getFallbackImageUrl(sectionType);
+  const imgSrc = poster ? `/media/asset?path=${encodeURIComponent(poster)}` : fbUrl;
   const isPaid = item.accessType === "PAID";
   const cardStyle = state.bootstrap?.identity?.cardStyle || "CINEMA";
   const wideClass = (forceWide || sectionType === "LIVE" || sectionType === "PROGRAMS") ? "wide" : "";
@@ -818,7 +831,7 @@ function renderContentCard(sectionType, item, forceWide = false) {
   return `
     <div class="media-card style-${cardStyle} ${wideClass}" onclick="openContent('${sectionType}', ${item.id})">
       <div class="card-poster-wrap">
-        <img src="${imgSrc}" class="card-poster" loading="lazy" alt="${escapeHtml(title)}" />
+        <img src="${imgSrc}" class="card-poster" loading="lazy" alt="${escapeHtml(title)}" onerror="this.onerror=null;this.src='${fbUrl}'" />
         <div class="card-badges-top">${topBadges.join("")}</div>
       </div>
       <div class="card-body">
@@ -877,8 +890,10 @@ function renderSeriesDetails() {
   const { series, seasons, episodes } = state.currentSeries;
   const view = document.getElementById("series-detail-view");
   const cover = series.coverPath || series.posterPath;
-  const coverUrl = cover ? `/media/asset?path=${encodeURIComponent(cover)}` : "/assets/hero-default.jpg";
-  const posterUrl = series.posterPath ? `/media/asset?path=${encodeURIComponent(series.posterPath)}` : "/assets/logo-default.jpg";
+  const seriesFb = getFallbackImageUrl("SERIES");
+  const epFb = getFallbackImageUrl("EPISODES");
+  const coverUrl = cover ? `/media/asset?path=${encodeURIComponent(cover)}` : seriesFb;
+  const posterUrl = series.posterPath ? `/media/asset?path=${encodeURIComponent(series.posterPath)}` : seriesFb;
   const seasonEps = episodes.filter(e => !state.currentSeasonId || e.seasonId === state.currentSeasonId);
   const similar = (state.catalog?.series || []).filter(s => s.id !== series.id && (s.subCategory === series.subCategory || s.categoryId === series.categoryId)).slice(0, 8);
   const firstEp = seasonEps[0] || episodes[0];
@@ -897,10 +912,11 @@ function renderSeriesDetails() {
           <div class="${episodeContainerClass()}">
             ${seasonEps.map(ep => {
               const epImg = ep.thumbnailPath ? `/media/asset?path=${encodeURIComponent(ep.thumbnailPath)}` : posterUrl;
+              const dlInfo = getDownloadButtonMeta(ep, Boolean(ep.videoPath));
               return `
                 <div class="media-card wide ep-card" onclick="playEpisode(${ep.id})">
                   <div class="card-poster-wrap">
-                    <img src="${epImg}" class="card-poster" alt="${escapeHtml(ep.title)}" />
+                    <img src="${epImg}" class="card-poster" alt="${escapeHtml(ep.title)}" onerror="this.onerror=null;this.src='${epFb}'" />
                     <div class="card-badges-top">
                       <span class="card-tag new">▶ الحلقة ${ep.episodeNumber}</span>
                       <span class="card-tag">${escapeHtml(ep.qualityLabel)}</span>
@@ -908,7 +924,10 @@ function renderSeriesDetails() {
                   </div>
                   <div class="card-body">
                     <div class="card-title">الحلقة ${ep.episodeNumber}: ${escapeHtml(ep.title)}</div>
-                    <div class="card-meta">${escapeHtml(ep.sourceType || "LOCAL")} ${ep.accessType === "PAID" ? "• مدفوع" : ""}</div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;">
+                      <div class="card-meta" style="margin-top:0;">${escapeHtml(ep.sourceType || "LOCAL")} ${ep.accessType === "PAID" ? "• مدفوع" : ""}</div>
+                      ${dlInfo.visible ? `<button class="dl-btn ${dlInfo.isPaid ? "paid" : ""}" onclick="event.stopPropagation(); openFastDownloadModal('EPISODE', ${ep.id}, '${escapeAttr(series.title + " - الحلقة " + ep.episodeNumber)}', '${escapeAttr(ep.videoPath || "")}', 0)">⬇ ${dlInfo.isPaid ? "VIP" : "تحميل"}</button>` : ""}
+                    </div>
                   </div>
                 </div>
               `;
@@ -1059,9 +1078,15 @@ async function openVideoPlayer(type, id, title, desc, subtitlePath, episodeList,
 
   state.playingContext = { contentType: type, contentId: id, contentTitle: title };
   state.playerLocked = false;
+  state.isLiveStudioPlayerOpen = false;
+
+  const dlSourceItem = findMediaItemByTypeAndId(type, id);
+  const dlLocalPath = dlSourceItem?.videoPath || dlSourceItem?.audioPath || "";
+  const dlInfo = getDownloadButtonMeta(dlSourceItem, Boolean(dlLocalPath) && !ytId);
+  const ytWatchUrl = ytId ? `https://www.youtube.com/watch?v=${ytId}` : externalUrl;
 
   const playerInner = ytId
-    ? `<iframe src="https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&rel=0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>`
+    ? buildYoutubeIframeHtml(ytId, title)
     : `<video id="lounge-video" autoplay playsinline src="${streamUrl}">${subTrack}</video>`;
 
   view.innerHTML = `
@@ -1072,7 +1097,7 @@ async function openVideoPlayer(type, id, title, desc, subtitlePath, episodeList,
 
     <div class="player-shell landscape-video" id="player-shell-box">
       <div class="player-top-badges">
-        <span id="orientation-badge" class="card-tag">🎥 جاري فحص أبعاد الفيديو...</span>
+        <span id="orientation-badge" class="card-tag">${ytId ? "YouTube HD" : "🎥 جاري فحص أبعاد الفيديو..."}</span>
         <span class="card-tag">${ytId ? "YouTube" : escapeHtml(sourceType || "DIRECT")}</span>
       </div>
       ${playerInner}
@@ -1080,6 +1105,16 @@ async function openVideoPlayer(type, id, title, desc, subtitlePath, episodeList,
         <button class="pill-btn gold" onclick="togglePlayerLock(false)">🔓 إلغاء قفل الشاشة</button>
       </div>
     </div>
+
+    ${ytId ? `
+      <div class="yt-fallback-bar">
+        <span>إذا واجهت قيود تشغيل على هذا المقطع داخل المتصفح، يمكنك إعادة المحاولة أو فتحه مباشرة في YouTube.</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="pill-btn accent" onclick="reloadYoutubeIframe('${ytId}')">🔄 إعادة المحاولة</button>
+          <a class="pill-btn gold" href="${escapeHtml(ytWatchUrl)}" target="_blank" rel="noopener">↗ فتح في YouTube</a>
+        </div>
+      </div>
+    ` : ""}
 
     <div class="player-toolbar" id="player-controls-panel">
       ${!ytId ? `
@@ -1109,7 +1144,8 @@ async function openVideoPlayer(type, id, title, desc, subtitlePath, episodeList,
         ` : `<span class="card-tag new">YouTube HD</span>`}
         <button class="pill-btn accent" onclick="togglePlayerFullscreen()">⛶ ملء الشاشة</button>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        ${dlInfo.visible ? `<button class="dl-btn ${dlInfo.isPaid ? "paid" : ""}" style="padding:7px 14px;font-size:0.84rem;" onclick="openFastDownloadModal('${type}', ${id}, '${escapeAttr(title)}', '${escapeAttr(dlLocalPath)}', 0)">⬇ ${dlInfo.isPaid ? "تحميل VIP" : "تحميل سريع"}</button>` : ""}
         <button class="pill-btn" onclick="toggleFavorite('${type}', ${id})">❤️ مفضلة</button>
         ${nextBtn}
       </div>
@@ -1240,17 +1276,36 @@ async function openLivePlayer(ch) {
   showSection("watch-view");
   const view = document.getElementById("watch-view");
   state.playingContext = { contentType: "LIVE", contentId: ch.id, contentTitle: ch.name };
-  const ytId = (ch.sourceType === "YOUTUBE" || extractYoutubeId(ch.streamUrl)) ? extractYoutubeId(ch.streamUrl) : null;
-  const inner = ytId
-    ? `<iframe src="https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&rel=0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>`
-    : `<video id="lounge-video" controls autoplay playsinline src="${escapeHtml(ch.streamUrl)}"></video>`;
+  const isStudioMjpeg = (ch.sourceType || "").toUpperCase() === "STUDIO_MJPEG" || (ch.streamUrl || "").includes("/live/studio/screen.mjpg");
+  state.isLiveStudioPlayerOpen = true;
+  const ytId = (!isStudioMjpeg && (ch.sourceType === "YOUTUBE" || extractYoutubeId(ch.streamUrl))) ? extractYoutubeId(ch.streamUrl) : null;
+  const inner = isStudioMjpeg
+    ? `<img id="studio-mjpeg-stream" class="studio-mjpeg-img" src="/live/studio/screen.mjpg?t=${Date.now()}" alt="${escapeHtml(ch.name)}" onerror="this.onerror=null;this.src='/live/studio/frame.jpg?t=' + Date.now()" />`
+    : ytId
+      ? buildYoutubeIframeHtml(ytId, ch.name)
+      : `<video id="lounge-video" controls autoplay playsinline src="${escapeHtml(ch.streamUrl)}"></video>`;
+
+  const studioOverlayCfg = state.bootstrap?.studioOverlay;
+  const showOverlay = isStudioMjpeg || (studioOverlayCfg && studioOverlayCfg.studioChannelId === ch.id);
 
   view.innerHTML = `
     <div class="section-head">
       <h2>🔴 ${escapeHtml(ch.name)}</h2>
-      <button class="pill-btn red" onclick="openLiveDirectory()">⬅ رجوع للقنوات</button>
+      <button class="pill-btn red" onclick="state.isLiveStudioPlayerOpen=false; openLiveDirectory()">⬅ رجوع للقنوات</button>
     </div>
-    <div class="player-shell landscape-video" id="player-shell-box">${inner}</div>
+    <div class="player-shell landscape-video" id="player-shell-box">
+      ${inner}
+      <div id="live-studio-overlay-host" class="studio-overlay-layer">${showOverlay ? renderStudioOverlayHtml(studioOverlayCfg) : ""}</div>
+    </div>
+    ${ytId ? `
+      <div class="yt-fallback-bar">
+        <span>في حال لم يبدأ البث داخل المتصفح يمكنك فتحه مباشرة في YouTube.</span>
+        <div style="display:flex;gap:8px;">
+          <button class="pill-btn accent" onclick="reloadYoutubeIframe('${ytId}')">🔄 إعادة المحاولة</button>
+          <a class="pill-btn gold" href="https://www.youtube.com/watch?v=${ytId}" target="_blank" rel="noopener">↗ فتح في YouTube</a>
+        </div>
+      </div>
+    ` : ""}
     <div class="player-toolbar">
       <div>${escapeHtml(ch.description || "")} — التصنيف: ${escapeHtml(ch.categoryGroup || "عامة")} • الصيغة: ${escapeHtml(ch.sourceType)}</div>
       <button class="pill-btn accent" onclick="togglePlayerFullscreen()">⛶ ملء الشاشة</button>
@@ -1265,16 +1320,21 @@ async function openAudioPlayer(a) {
   const view = document.getElementById("watch-view");
   const ytId = (a.sourceType === "YOUTUBE" || extractYoutubeId(a.audioUrl)) ? extractYoutubeId(a.audioUrl) : null;
   const url = `/media/stream/AUDIO/${a.id}?token=${encodeURIComponent(state.token)}`;
+  const dlInfo = getDownloadButtonMeta(a, Boolean(a.audioPath) && !ytId);
   state.playingContext = { contentType: "AUDIO", contentId: a.id, contentTitle: a.title };
+  state.isLiveStudioPlayerOpen = false;
   view.innerHTML = `
     <div class="section-head">
       <h2>🎧 ${escapeHtml(a.title)}</h2>
       <button class="pill-btn red" onclick="navigateHome()">⬅ رجوع</button>
     </div>
     <div class="episodes-strip-box">
-      <div style="margin-bottom:12px;"><strong>${escapeHtml(a.artistOrReciter)}</strong> — ${escapeHtml(a.albumOrSurah)}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <div><strong>${escapeHtml(a.artistOrReciter)}</strong> — ${escapeHtml(a.albumOrSurah)}</div>
+        ${dlInfo.visible ? `<button class="dl-btn ${dlInfo.isPaid ? "paid" : ""}" style="padding:7px 14px;font-size:0.84rem;" onclick="openFastDownloadModal('AUDIO', ${a.id}, '${escapeAttr(a.title)}', '${escapeAttr(a.audioPath || "")}', 0)">⬇ ${dlInfo.isPaid ? "تحميل VIP" : "تحميل سريع"}</button>` : ""}
+      </div>
       ${ytId
-        ? `<div class="player-shell landscape-video"><iframe src="https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1" allowfullscreen></iframe></div>`
+        ? `<div class="player-shell landscape-video">${buildYoutubeIframeHtml(ytId, a.title)}</div>`
         : `<audio controls autoplay style="width:100%;" src="${url}"></audio>`}
     </div>
   `;
@@ -1283,8 +1343,9 @@ async function openAudioPlayer(a) {
 function openBookViewer(b) {
   showSection("watch-view");
   const view = document.getElementById("watch-view");
-  const url = `/media/asset?path=${encodeURIComponent(b.filePath)}&token=${encodeURIComponent(state.token)}&type=BOOK&id=${b.id}&download=1`;
   const inlineUrl = `/media/asset?path=${encodeURIComponent(b.filePath)}&token=${encodeURIComponent(state.token)}`;
+  const dlInfo = getDownloadButtonMeta(b, Boolean(b.filePath));
+  state.isLiveStudioPlayerOpen = false;
   view.innerHTML = `
     <div class="section-head">
       <h2>📚 ${escapeHtml(b.title)}</h2>
@@ -1292,7 +1353,7 @@ function openBookViewer(b) {
     </div>
     <div class="player-toolbar" style="margin-bottom:12px;">
       <div>المؤلف: ${escapeHtml(b.author || "-")} | ${escapeHtml(b.description || "")}</div>
-      <a class="pill-btn gold" href="${url}" download>⬇ تحميل الكتاب (${formatBytes(b.fileSizeBytes)})</a>
+      ${dlInfo.visible ? `<button class="dl-btn ${dlInfo.isPaid ? "paid" : ""}" style="padding:8px 16px;font-size:0.86rem;" onclick="openFastDownloadModal('BOOK', ${b.id}, '${escapeAttr(b.title)}', '${escapeAttr(b.filePath || "")}', ${b.fileSizeBytes || 0})">⬇ تحميل الكتاب (${formatBytes(b.fileSizeBytes)})</button>` : ""}
     </div>
     <iframe src="${inlineUrl}" style="width:100%;height:72vh;border-radius:16px;border:1px solid var(--border);background:#fff;"></iframe>
   `;
@@ -1466,6 +1527,8 @@ function connectWebSocket() {
         const heroSlides = data.heroSlides ? JSON.parse(data.heroSlides) : state.bootstrap.heroSlides;
         const episodeDisplay = data.episodeDisplay ? JSON.parse(data.episodeDisplay) : state.bootstrap.episodeDisplay;
         const iconConfig = data.iconConfig ? JSON.parse(data.iconConfig) : state.bootstrap.iconConfig;
+        const fallbackImages = data.fallbackImages ? JSON.parse(data.fallbackImages) : state.bootstrap.fallbackImages;
+        const studioOverlay = data.studioOverlay ? JSON.parse(data.studioOverlay) : state.bootstrap.studioOverlay;
 
         state.bootstrap.identity = identity;
         state.bootstrap.occasion = occasion;
@@ -1473,11 +1536,18 @@ function connectWebSocket() {
         state.bootstrap.heroSlides = heroSlides;
         state.bootstrap.episodeDisplay = episodeDisplay;
         state.bootstrap.iconConfig = iconConfig;
+        state.bootstrap.fallbackImages = fallbackImages;
+        state.bootstrap.studioOverlay = studioOverlay;
 
         applyIdentityAndTheme(identity, occasion, iconConfig, episodeDisplay);
+        updateLiveStudioOverlayDom(studioOverlay);
         loadCatalog().then(() => {
           if (!document.getElementById("home-view").classList.contains("hidden")) renderHome();
         });
+      } else if (env.type === "studio_overlay_updated") {
+        const studioOverlay = JSON.parse(env.payloadJson);
+        if (state.bootstrap) state.bootstrap.studioOverlay = studioOverlay;
+        updateLiveStudioOverlayDom(studioOverlay);
       } else if (env.type === "force_disconnect") {
         showBlocked(env.payloadJson || "تم إنهاء جلستك من قبل الإدارة.");
       }
@@ -1799,6 +1869,259 @@ function formatSec(s) {
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#039;" }[m]));
+}
+
+function escapeAttr(str) {
+  return String(str || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+}
+
+function getFallbackImageUrl(sectionType) {
+  const fb = state.bootstrap?.fallbackImages || {};
+  const t = String(sectionType || "").toUpperCase();
+  let path = "";
+  if (t === "SERIES" || t === "ANIME") path = fb.defaultSeriesPosterPath;
+  else if (t === "MOVIES" || t === "MOVIE") path = fb.defaultMoviePosterPath;
+  else if (t === "EPISODES" || t === "EPISODE") path = fb.defaultEpisodeThumbPath;
+  else if (t === "PROGRAMS" || t === "PROGRAM" || t === "WRESTLING" || t === "VARIETY_COMEDY") path = fb.defaultProgramPosterPath;
+  else if (t === "LIVE" || t === "LIVE_TV" || t === "CHANNEL") path = fb.defaultLiveLogoPath;
+  else if (t === "AUDIO" || t === "QURAN") path = fb.defaultAudioCoverPath;
+  else if (t === "BOOKS" || t === "BOOK" || t === "CULTURAL_LIBRARY") path = fb.defaultBookCoverPath;
+  else if (t === "APPS" || t === "APP") path = fb.defaultAppIconPath;
+  if (!path) path = fb.globalFallbackPath || "";
+  return path ? `/media/asset?path=${encodeURIComponent(path)}` : "/assets/logo-default.jpg";
+}
+
+function buildYoutubeIframeHtml(ytId, title = "YouTube Video") {
+  const origin = encodeURIComponent(window.location.origin);
+  const src = `https://www.youtube.com/embed/${ytId}?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=${origin}`;
+  return `<iframe id="yt-embed-iframe" title="${escapeHtml(title)}" src="${src}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>`;
+}
+
+function reloadYoutubeIframe(ytId) {
+  const el = document.getElementById("yt-embed-iframe");
+  if (!el) return;
+  const origin = encodeURIComponent(window.location.origin);
+  el.src = `https://www.youtube.com/embed/${ytId}?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=${origin}&r=${Date.now()}`;
+}
+
+function findMediaItemByTypeAndId(type, id) {
+  const c = state.catalog;
+  const t = String(type || "").toUpperCase();
+  if (t === "EPISODE") return (state.currentSeries?.episodes || []).find(x => x.id === id) || null;
+  if (!c) return null;
+  if (t === "MOVIE" || t === "MOVIES") return c.movies.find(x => x.id === id) || null;
+  if (t === "PROGRAM" || t === "PROGRAMS") return c.programs.find(x => x.id === id) || null;
+  if (t === "AUDIO") return c.audioFiles.find(x => x.id === id) || null;
+  if (t === "BOOK" || t === "BOOKS") return c.books.find(x => x.id === id) || null;
+  if (t === "APP" || t === "APPS") return c.androidApps.find(x => x.id === id) || null;
+  return null;
+}
+
+function getDownloadButtonMeta(item, hasLocalFile = true) {
+  if (!hasLocalFile) return { visible: false, isPaid: false };
+  const globalOn = state.bootstrap?.downloadsGlobalEnabled !== false;
+  const globalMode = String(state.bootstrap?.downloadsDefaultMode || "FREE").toUpperCase();
+  if (!globalOn || globalMode === "DISABLED") return { visible: false, isPaid: false };
+  if (item && item.downloadEnabled === false) return { visible: false, isPaid: false };
+  const itemMode = String(item?.downloadAccessType || "INHERIT").toUpperCase();
+  const effectiveMode = itemMode === "INHERIT" ? globalMode : itemMode;
+  if (effectiveMode === "DISABLED") return { visible: false, isPaid: false };
+  return { visible: true, isPaid: effectiveMode === "PAID" };
+}
+
+function renderStudioOverlayHtml(cfg) {
+  if (!cfg || cfg.showOverlaysOnStream === false) return "";
+  let html = "";
+  if (cfg.isLiveOnAir) {
+    html += `<div class="studio-on-air-pill"><span class="studio-on-air-dot"></span> بث مباشر</div>`;
+  }
+  if (cfg.logoEnabled) {
+    const logoSrc = cfg.logoPath
+      ? `/media/asset?path=${encodeURIComponent(cfg.logoPath)}`
+      : (state.bootstrap?.identity?.logoPath ? `/media/asset?path=${encodeURIComponent(state.bootstrap.identity.logoPath)}` : "/assets/logo-default.jpg");
+    const size = Math.max(32, Math.min(140, cfg.logoSizeDp || 56));
+    const rad = cfg.logoCornerRadiusDp ?? 12;
+    const opacity = typeof cfg.logoOpacity === "number" ? cfg.logoOpacity : 0.92;
+    const anim = cfg.logoAnimation || "PULSE";
+    html += `
+      <div class="studio-logo-badge pos-${cfg.logoPosition || "TOP_RIGHT"} studio-logo-anim-${anim}"
+           style="width:${size}px;height:${size}px;border-radius:${rad}px;opacity:${opacity};">
+        <img src="${logoSrc}" alt="شعار الاستوديو" />
+      </div>`;
+  }
+  if (cfg.overlayMediaEnabled && cfg.overlayMediaPath && cfg.overlayMediaType !== "NONE" && cfg.overlayMediaType !== "AUDIO") {
+    const mSrc = `/media/asset?path=${encodeURIComponent(cfg.overlayMediaPath)}`;
+    const size = Math.max(70, Math.min(240, cfg.overlayMediaSizeDp || 120));
+    const pos = cfg.overlayMediaPosition || "BOTTOM_LEFT";
+    const inner = cfg.overlayMediaType === "VIDEO"
+      ? `<video src="${mSrc}" autoplay loop muted playsinline></video>`
+      : `<img src="${mSrc}" alt="وسائط الاستوديو" />`;
+    html += `<div class="studio-pip-media pos-${pos}" style="width:${size}px;height:${Math.round(size * 0.62)}px;">${inner}</div>`;
+  }
+  if (cfg.lowerThirdEnabled && (cfg.lowerThirdTitle || cfg.lowerThirdSubtitle)) {
+    html += `
+      <div class="studio-lower-third">
+        <div class="studio-lower-third-title">${escapeHtml(cfg.lowerThirdTitle || "")}</div>
+        ${cfg.lowerThirdSubtitle ? `<div class="studio-lower-third-sub">${escapeHtml(cfg.lowerThirdSubtitle)}</div>` : ""}
+      </div>`;
+  }
+  if (cfg.tickerEnabled && Array.isArray(cfg.tickerItems) && cfg.tickerItems.length > 0) {
+    const joined = cfg.tickerItems.map(t => escapeHtml(t)).join(" &nbsp;&nbsp;•&nbsp;&nbsp; ");
+    const speed = Math.max(25, Math.min(200, cfg.tickerSpeedPxPerSec || 70));
+    const dur = Math.max(8, Math.round(1400 / speed));
+    const fontWeight = cfg.tickerFontWeight === "NORMAL" ? 400 : cfg.tickerFontWeight === "MEDIUM" ? 600 : 800;
+    html += `
+      <div class="studio-ticker-bar pos-${cfg.tickerPosition || "BOTTOM"}" style="background:${cfg.tickerBgColorHex || "#0A1B4D"};">
+        ${cfg.tickerBadgeText ? `<div class="studio-ticker-badge" style="background:${cfg.tickerAccentColorHex || "#DC2626"};">${escapeHtml(cfg.tickerBadgeText)}</div>` : ""}
+        <div class="studio-ticker-viewport">
+          <div class="studio-ticker-track dir-${cfg.tickerDirection || "RTL"}"
+               style="--ticker-dur:${dur}s;color:${cfg.tickerTextColorHex || "#FFFFFF"};font-size:${cfg.tickerFontSizeSp || 14}px;font-weight:${fontWeight};">
+            ${joined}
+          </div>
+        </div>
+      </div>`;
+  }
+  return html;
+}
+
+function updateLiveStudioOverlayDom(cfg) {
+  const host = document.getElementById("live-studio-overlay-host");
+  if (!host || !state.isLiveStudioPlayerOpen) return;
+  host.innerHTML = renderStudioOverlayHtml(cfg);
+}
+
+async function openFastDownloadModal(contentType, contentId, title, relPath, fallbackSizeBytes = 0) {
+  if (state.activeDownloadXhr) {
+    try { state.activeDownloadXhr.abort(); } catch (e) {}
+    state.activeDownloadXhr = null;
+  }
+  const modal = document.getElementById("download-modal");
+  const titleEl = document.getElementById("dl-modal-title");
+  const subEl = document.getElementById("dl-modal-sub");
+  const pctEl = document.getElementById("dl-modal-pct");
+  const sizeEl = document.getElementById("dl-modal-size");
+  const speedEl = document.getElementById("dl-modal-speed");
+  const fillEl = document.getElementById("dl-modal-fill");
+  const statusEl = document.getElementById("dl-modal-status");
+  const fbEl = document.getElementById("dl-modal-feedback");
+  const authBtn = document.getElementById("dl-modal-auth-btn");
+  const cancelBtn = document.getElementById("dl-modal-cancel-btn");
+  const closeBtn = document.getElementById("dl-modal-close-btn");
+
+  modal.classList.remove("hidden");
+  titleEl.textContent = `⬇ تحميل: ${title}`;
+  subEl.textContent = "جاري التحقق من صلاحية التحميل من الخادم...";
+  pctEl.textContent = "0%";
+  sizeEl.textContent = "0 MB";
+  speedEl.textContent = "0 MB/s";
+  fillEl.style.width = "0%";
+  statusEl.textContent = "جاري الفحص...";
+  fbEl.classList.add("hidden");
+  authBtn.classList.add("hidden");
+  cancelBtn.classList.remove("hidden");
+  closeBtn.classList.add("hidden");
+
+  try {
+    const chkRes = await fetch(`/api/v1/download/check/${contentType}/${contentId}?token=${encodeURIComponent(state.token)}`);
+    const chk = await chkRes.json();
+    if (!chk.allowed) {
+      statusEl.textContent = chk.reason || "التحميل غير مسموح لهذا المحتوى.";
+      fbEl.className = "acc-feedback err";
+      fbEl.textContent = chk.reason || "ممنوع من الإدارة";
+      fbEl.classList.remove("hidden");
+      if (chk.requiresCode) authBtn.classList.remove("hidden");
+      cancelBtn.classList.add("hidden");
+      closeBtn.classList.remove("hidden");
+      return;
+    }
+
+    const totalExpected = chk.fileSizeBytes || fallbackSizeBytes || 0;
+    const dlUrl = chk.downloadUrl
+      ? `${chk.downloadUrl}${chk.downloadUrl.includes("?") ? "&" : "?"}token=${encodeURIComponent(state.token)}`
+      : `/media/asset?path=${encodeURIComponent(relPath)}&token=${encodeURIComponent(state.token)}&type=${contentType}&id=${contentId}&download=1`;
+    const fileName = chk.fileName || `${title.replace(/\s+/g, "_")}.mp4`;
+
+    subEl.textContent = `${chk.accessMode === "PAID" ? "تحميل VIP" : "تحميل مجاني"} ${totalExpected > 0 ? "• " + formatBytes(totalExpected) : ""}`;
+    statusEl.textContent = "جاري التحميل المباشر بأقصى سرعة للشبكة المحلية...";
+
+    const xhr = new XMLHttpRequest();
+    state.activeDownloadXhr = xhr;
+    const startMs = Date.now();
+    xhr.open("GET", dlUrl, true);
+    xhr.responseType = "blob";
+
+    xhr.onprogress = (ev) => {
+      const total = ev.total || totalExpected || 0;
+      const loaded = ev.loaded || 0;
+      const elapsedSec = Math.max(0.2, (Date.now() - startMs) / 1000);
+      const speedMb = (loaded / (1024 * 1024)) / elapsedSec;
+      const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 50;
+      fillEl.style.width = `${pct}%`;
+      pctEl.textContent = `${pct}%`;
+      sizeEl.textContent = total > 0 ? `${formatBytes(loaded)} / ${formatBytes(total)}` : formatBytes(loaded);
+      speedEl.textContent = `${speedMb.toFixed(1)} MB/s`;
+    };
+
+    xhr.onload = () => {
+      state.activeDownloadXhr = null;
+      cancelBtn.classList.add("hidden");
+      closeBtn.classList.remove("hidden");
+      if (xhr.status >= 200 && xhr.status < 300) {
+        fillEl.style.width = "100%";
+        pctEl.textContent = "100%";
+        statusEl.textContent = "✓ اكتمل التحميل بنجاح وتم حفظ الملف!";
+        fbEl.className = "acc-feedback ok";
+        fbEl.textContent = fileName;
+        fbEl.classList.remove("hidden");
+        const blobUrl = URL.createObjectURL(xhr.response);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 6000);
+      } else {
+        statusEl.textContent = `تعذر إكمال التحميل (HTTP ${xhr.status})`;
+        fbEl.className = "acc-feedback err";
+        fbEl.textContent = xhr.status === 403 ? "تم رفض التحميل من الإدارة أو يتطلب اشتراكاً" : "حدث خطأ أثناء التحميل";
+        fbEl.classList.remove("hidden");
+      }
+    };
+
+    xhr.onerror = () => {
+      state.activeDownloadXhr = null;
+      cancelBtn.classList.add("hidden");
+      closeBtn.classList.remove("hidden");
+      statusEl.textContent = "انقطع الاتصال أثناء التحميل.";
+      fbEl.className = "acc-feedback err";
+      fbEl.textContent = "تأكد من اتصالك بشبكة الواي فاي المحلية.";
+      fbEl.classList.remove("hidden");
+    };
+
+    xhr.onabort = () => {
+      state.activeDownloadXhr = null;
+      statusEl.textContent = "تم إلغاء التحميل.";
+    };
+
+    xhr.send();
+  } catch (err) {
+    cancelBtn.classList.add("hidden");
+    closeBtn.classList.remove("hidden");
+    statusEl.textContent = "تعذر الاتصال بخادم الاستراحة للتحقق من التحميل.";
+  }
+}
+
+function cancelOrCloseDownloadModal() {
+  if (state.activeDownloadXhr) {
+    try { state.activeDownloadXhr.abort(); } catch (e) {}
+    state.activeDownloadXhr = null;
+  }
+  closeDownloadModalOnly();
+}
+
+function closeDownloadModalOnly() {
+  document.getElementById("download-modal")?.classList.add("hidden");
 }
 
 initLounge();

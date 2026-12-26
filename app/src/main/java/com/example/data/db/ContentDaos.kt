@@ -115,6 +115,12 @@ interface EpisodeDao {
     @Query("SELECT * FROM episodes ORDER BY viewCount DESC LIMIT :limit")
     fun observeTopEpisodes(limit: Int = 10): Flow<List<EpisodeEntity>>
 
+    @Query("SELECT * FROM episodes WHERE seriesId = :seriesId ORDER BY episodeNumber ASC, id ASC")
+    suspend fun getBySeries(seriesId: Long): List<EpisodeEntity>
+
+    @Query("SELECT * FROM episodes WHERE seriesId = :seriesId AND youtubeVideoId = :youtubeVideoId LIMIT 1")
+    suspend fun getBySeriesAndYoutubeId(seriesId: Long, youtubeVideoId: String): EpisodeEntity?
+
     @Query("SELECT * FROM episodes WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): EpisodeEntity?
 

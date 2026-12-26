@@ -57,7 +57,72 @@ data class ServerSettingsConfig(
     val customLoungeAlias: String = "",
     val autoNotifyOnNewContent: Boolean = true,
     val newEpisodesSectionEnabled: Boolean = true,
-    val newEpisodesMaxCount: Int = 24
+    val newEpisodesMaxCount: Int = 24,
+    val includePortInUrl: Boolean = true,
+    val downloadsGlobalEnabled: Boolean = true,
+    val downloadsDefaultMode: String = "FREE" // FREE, PAID, DISABLED
+)
+
+@Serializable
+data class FallbackImagesConfig(
+    val globalFallbackPath: String = "",
+    val defaultSeriesPosterPath: String = "",
+    val defaultMoviePosterPath: String = "",
+    val defaultEpisodeThumbPath: String = "",
+    val defaultProgramPosterPath: String = "",
+    val defaultLiveLogoPath: String = "",
+    val defaultAudioCoverPath: String = "",
+    val defaultBookCoverPath: String = "",
+    val defaultAppIconPath: String = ""
+)
+
+@Serializable
+data class LiveStudioOverlayConfig(
+    val studioChannelId: Long = 0L,
+    val studioTitle: String = "بث استوديو ABOTALAL TV المباشر",
+    val studioDescription: String = "بث مباشر فوري من الاستوديو مع شريط الأخبار والشعار",
+    val activeSourceType: String = "SCREEN", // SCREEN, URL, LOCAL_VIDEO, AUDIO
+    val activeSourceUrl: String = "",
+    val activeSourceLocalPath: String = "",
+    val isLiveOnAir: Boolean = false,
+    val screenQuality: Int = 72,
+    val screenFps: Int = 10,
+    val screenMaxWidth: Int = 960,
+    val showOverlaysOnStream: Boolean = true,
+    // Ticker
+    val tickerEnabled: Boolean = true,
+    val tickerBadgeText: String = "عاجل",
+    val tickerItems: List<String> = listOf(
+        "مرحباً بكم في بث استوديو ABOTALAL TV المباشر",
+        "تابعوا أحدث المسلسلات والأفلام والبطولات بجودة عالية عبر الشبكة المحلية"
+    ),
+    val tickerBgColorHex: String = "#0A1B4D",
+    val tickerTextColorHex: String = "#FFFFFF",
+    val tickerAccentColorHex: String = "#DC2626",
+    val tickerSpeedPxPerSec: Int = 70,
+    val tickerDirection: String = "RTL", // RTL, LTR
+    val tickerPosition: String = "BOTTOM", // BOTTOM, TOP, FLOATING_BOTTOM
+    val tickerFontSizeSp: Int = 14,
+    val tickerFontWeight: String = "BOLD", // NORMAL, MEDIUM, BOLD
+    // Logo
+    val logoEnabled: Boolean = true,
+    val logoPath: String = "",
+    val logoPosition: String = "TOP_RIGHT", // TOP_RIGHT, TOP_LEFT, BOTTOM_RIGHT, BOTTOM_LEFT
+    val logoSizeDp: Int = 56,
+    val logoOpacity: Float = 0.92f,
+    val logoCornerRadiusDp: Int = 12,
+    val logoAnimation: String = "PULSE", // NONE, PULSE, FLOAT, ROTATE_SLOW, SHIMMER, BOUNCE, FADE_IN_OUT
+    // Lower Third
+    val lowerThirdEnabled: Boolean = false,
+    val lowerThirdTitle: String = "ABOTALAL TV المباشر",
+    val lowerThirdSubtitle: String = "تغطية خاصة ومباشرة الآن",
+    // PIP / Overlay media
+    val overlayMediaEnabled: Boolean = false,
+    val overlayMediaType: String = "NONE", // NONE, IMAGE, VIDEO, AUDIO
+    val overlayMediaPath: String = "",
+    val overlayMediaVolume: Float = 0.7f,
+    val overlayMediaPosition: String = "BOTTOM_LEFT", // TOP_RIGHT, TOP_LEFT, BOTTOM_RIGHT, BOTTOM_LEFT
+    val overlayMediaSizeDp: Int = 120
 )
 
 @Serializable

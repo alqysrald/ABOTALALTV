@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -162,7 +164,7 @@ fun SettingsScreen(
     hardwareInfo: Map<String, String>,
     activityLogs: List<ActivityLogEntity>,
     onSaveServerSettings: (ServerSettingsConfig) -> Unit,
-    onUpdateEndpoint: (String, Int, String) -> Unit,
+    onUpdateEndpoint: (String, Int, String, Boolean) -> Unit,
     onResetEndpoint: () -> Unit,
     onTestServer: () -> Unit,
     onNavigatePolicy: () -> Unit,
@@ -200,10 +202,30 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Server, HTTP Port, IP, Custom Lounge URL & Tests
+                // Server, HTTP Port, IP, Portless Toggle, Custom Lounge URL & Tests
                 BlueHeaderFormCard(title = "إعدادات خادم البث والـ IP ورابط الاستراحة", icon = Icons.Default.Wifi) {
+                    val previewHost = cfg.customLoungeAlias.trim().ifBlank { cfg.customHostIp.trim().ifBlank { networkInfo.localIpv4 } }
+                    val previewPort = if (cfg.includePortInUrl && cfg.httpPort != 80) ":${cfg.httpPort}" else ""
+                    val previewUrl = "http://$previewHost$previewPort"
+
                     Text("الرابط الفعلي للبث: ${serverStatus.loungeUrl}", color = RoyalBlueDeep, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                    Text("معاينة الرابط بعد الحفظ: $previewUrl", color = EmeraldSuccess, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                     Text("IP الجهاز المحلي التلقائي: ${networkInfo.localIpv4} • ${networkInfo.transportLabel}", color = InkMuted, style = MaterialTheme.typography.bodySmall)
+
+                    if (networkInfo.allIpv4Addresses.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("العناوين المكتشفة على الشبكة (اضغط للاختيار):", color = InkMuted, style = MaterialTheme.typography.labelSmall)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(networkInfo.allIpv4Addresses) { ip ->
+                                FilterChip(
+                                    selected = cfg.customHostIp == ip || (cfg.customHostIp.isBlank() && networkInfo.localIpv4 == ip),
+                                    onClick = { cfg = cfg.copy(customHostIp = ip) },
+                                    label = { Text(ip) }
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = cfg.customHostIp,
@@ -229,16 +251,32 @@ fun SettingsScreen(
                             modifier = Modifier.weight(2f)
                         )
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = cfg.httpPort == 8080, onClick = { cfg = cfg.copy(httpPort = 8080) }, label = { Text("منفذ 8080 (مستقر)") })
+                        FilterChip(selected = cfg.httpPort == 80, onClick = { cfg = cfg.copy(httpPort = 80, includePortInUrl = false) }, label = { Text("منفذ 80 (بدون رقم)") })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("إظهار رقم المنفذ (البورت) في رابط الاستراحة", color = InkDark, modifier = Modifier.weight(1f))
+                        Switch(checked = cfg.includePortInUrl, onCheckedChange = { cfg = cfg.copy(includePortInUrl = it) })
+                    }
+                    if (!cfg.includePortInUrl || cfg.httpPort == 80) {
+                        Text(
+                            "ملاحظة: في أندرويد بدون روت قد يُمنع فتح المنفذ 80 مباشرة. نوصي بالبث على 8080 وتفعيل قاعدة التحويل NAT (80 ← 8080) من صفحة MikroTik.",
+                            color = AmberWarning,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { onUpdateEndpoint(cfg.customHostIp, cfg.httpPort, cfg.customLoungeAlias) },
+                            onClick = { onUpdateEndpoint(cfg.customHostIp, cfg.httpPort, cfg.customLoungeAlias, cfg.includePortInUrl) },
                             colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
                             modifier = Modifier.weight(1f)
                         ) { Text("حفظ الرابط والـ IP") }
                         OutlinedButton(
                             onClick = {
-                                cfg = cfg.copy(customHostIp = "", customLoungeAlias = "")
+                                cfg = cfg.copy(customHostIp = "", customLoungeAlias = "", includePortInUrl = true)
                                 onResetEndpoint()
                             },
                             modifier = Modifier.weight(1f)
@@ -257,6 +295,32 @@ fun SettingsScreen(
                         Text("تفعيل قفل Wi-Fi والمعالج أثناء البث", color = InkDark)
                         Switch(checked = cfg.wakeLockEnabled, onCheckedChange = { cfg = cfg.copy(wakeLockEnabled = it) })
                     }
+                }
+
+                // Global Download Controls Card
+                BlueHeaderFormCard(title = "التحكم العام بزر التحميل للمشاهدين", icon = Icons.Default.Download) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("تفعيل ميزة التحميل في الاستراحة وتطبيق المشاهد", color = InkDark, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Switch(checked = cfg.downloadsGlobalEnabled, onCheckedChange = { cfg = cfg.copy(downloadsGlobalEnabled = it) })
+                    }
+                    if (cfg.downloadsGlobalEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("الوضع الافتراضي للتحميل (عند عدم تخصيص كل محتوى):", color = InkMuted, style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("FREE" to "مجاني للجميع", "PAID" to "مدفوع للمشتركين", "DISABLED" to "معطّل").forEach { (mode, label) ->
+                                FilterChip(
+                                    selected = cfg.downloadsDefaultMode == mode,
+                                    onClick = { cfg = cfg.copy(downloadsDefaultMode = mode) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "يمكنك أيضاً تشغيل أو إيقاف زر التحميل وتحديد مجاني/مدفوع لكل مسلسل أو حلقة أو فيلم أو صوتية أو كتاب أو تطبيق بشكل مستقل.",
+                        color = InkMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
 
                 // Storage, Video, Auto Notifications, Chat, Identity, Occasions

@@ -29,5 +29,6 @@ import kotlinx.serialization.Serializable
 @Serializable data object RouteNotifications
 @Serializable data object RouteReports
 @Serializable data object RouteSettings
+@Serializable data object RouteLiveStudio
 @Serializable data class RouteFolderImport(val categoryId: Long, val sectionType: String, val targetSeriesId: Long = 0L, val targetSeasonId: Long = 0L)
 @Serializable data class RouteVideoPlayer(val title: String, val source: String, val isLocalFile: Boolean, val subtitlePath: String = "")

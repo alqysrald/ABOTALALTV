@@ -448,62 +448,94 @@ fun PolicyAndMikrotikScreen(
                     }
                 }
 
-                // Interactive Copy-Ready MikroTik Setup Guide (RouterOS v6 & v7)
+                // Interactive Copy-Ready MikroTik Setup Guide (RouterOS v6 & v7 Separate Scripts + Arabic Guide)
                 CinemaCard(modifier = Modifier.fillMaxWidth(), borderColor = RoyalBlueBright.copy(alpha = 0.6f)) {
-                    Text("دليل وأوامر إعداد راوتر MikroTik التلقائي", style = MaterialTheme.typography.titleMedium, color = RoyalGold)
+                    Text("دليل وأوامر إعداد راوتر MikroTik (v7 / v6)", style = MaterialTheme.typography.titleMedium, color = RoyalGold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "استخدم الأوامر التالية في Winbox / Terminal لفتح الاستراحة على $liveHostIp:$livePort وتمريرها عبر Hotspot Walled Garden بدون خصم من رصيد الكرت:",
+                        "سكربتات منفصلة ومتكاملة لـ RouterOS v7 و RouterOS v6 لتشغيل الاستراحة على $liveHostIp:$livePort مع خيار الدخول بدون بورت (NAT 80 ← $livePort) وإعفاء كامل من رصيد الكرت:",
                         style = MaterialTheme.typography.bodySmall,
                         color = SoftSilver
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = guideRosVersion == "v7", onClick = { guideRosVersion = "v7" }, label = { Text("RouterOS v7") })
-                        FilterChip(selected = guideRosVersion == "v6", onClick = { guideRosVersion = "v6" }, label = { Text("RouterOS v6") })
+                        FilterChip(selected = guideRosVersion == "v7", onClick = { guideRosVersion = "v7" }, label = { Text("RouterOS v7 (الحديث)") })
+                        FilterChip(selected = guideRosVersion == "v6", onClick = { guideRosVersion = "v6" }, label = { Text("RouterOS v6 (الكلاسيكي)") })
                     }
                     Spacer(Modifier.height(8.dp))
                     val hostTarget = liveHostIp.ifBlank { "192.168.88.10" }
-                    val mikrotikScript = remember(guideRosVersion, hostTarget, livePort, cfg.mikrotikFreeAddressList, cfg.mikrotikHotspotServer) {
+                    val mikrotikScript = remember(guideRosVersion, hostTarget, livePort, cfg.mikrotikFreeAddressList, cfg.mikrotikHotspotServer, cfg.mikrotikPort) {
                         if (guideRosVersion == "v7") {
                             """
-# 1. إعفاء سيرفر ABOTALAL TV في Walled Garden
+# === ABOTALAL TV — RouterOS v7 Complete Setup ===
+# 1) Walled Garden (دخول مجاني بدون كرت)
 /ip hotspot walled-garden ip
-add action=accept comment="ABOTALAL_TV_FREE" dst-address=$hostTarget dst-port=$livePort protocol=tcp
+add action=accept comment="ABOTALAL_TV_FREE_MAIN" dst-address=$hostTarget dst-port=$livePort protocol=tcp
+add action=accept comment="ABOTALAL_TV_FREE_80" dst-address=$hostTarget dst-port=80 protocol=tcp
+/ip hotspot walled-garden
+add action=allow comment="ABOTALAL_TV_DOMAIN" dst-host=abotalal.tv
 
-# 2. قائمة العناوين المجانية وسرعة محلية فائقة
+# 2) Address List (قائمة السيرفر المجاني)
 /ip firewall address-list
 add address=$hostTarget list=${cfg.mikrotikFreeAddressList} comment="ABOTALAL_SERVER"
 
+# 3) تحويل المنفذ 80 إلى $livePort (دخول بدون كتابة البورت)
+/ip firewall nat
+add chain=dstnat dst-address=$hostTarget protocol=tcp dst-port=80 action=dst-nat to-addresses=$hostTarget to-ports=$livePort comment="ABOTALAL_PORTLESS_80_TO_$livePort"
+
+# 4) DNS Static (فتح الاستراحة عبر abotalal.tv)
+/ip dns static
+add name=abotalal.tv address=$hostTarget comment="ABOTALAL_TV_LOCAL_DNS"
+
+# 5) Mangle + FastTrack Bypass + Queue (سرعة فائقة بدون سحب رصيد)
+/ip firewall filter
+add chain=forward action=accept dst-address-list=${cfg.mikrotikFreeAddressList} place-before=0 comment="ABOTALAL_BYPASS_FASTTRACK_DST"
+add chain=forward action=accept src-address-list=${cfg.mikrotikFreeAddressList} place-before=0 comment="ABOTALAL_BYPASS_FASTTRACK_SRC"
+
 /ip firewall mangle
-add chain=prerouting dst-address=$hostTarget protocol=tcp dst-port=$livePort action=mark-packet new-packet-mark=abotalal_pkt passthrough=yes
-add chain=postrouting src-address=$hostTarget protocol=tcp src-port=$livePort action=mark-packet new-packet-mark=abotalal_pkt passthrough=yes
+add chain=prerouting dst-address=$hostTarget protocol=tcp dst-port=$livePort action=mark-packet new-packet-mark=abotalal_pkt passthrough=yes comment="ABOTALAL_IN"
+add chain=postrouting src-address=$hostTarget protocol=tcp src-port=$livePort action=mark-packet new-packet-mark=abotalal_pkt passthrough=yes comment="ABOTALAL_OUT"
 
 /queue simple
-add name="ABOTALAL_TV_UNLIMITED" target="" packet-marks=abotalal_pkt max-limit=1000M/1000M priority=1/1 comment="ABOTALAL Local Bypass"
+add name="ABOTALAL_TV_UNLIMITED" target="" packet-marks=abotalal_pkt max-limit=1000M/1000M priority=1/1 place-before=0 comment="ABOTALAL Local Bypass v7"
 
-# 3. تفعيل REST API للربط مع التطبيق (RouterOS v7+)
+# 6) تفعيل REST API للربط مع التطبيق (v7)
 /ip service set www port=80 disabled=no
+/user group add name=abotalal_api policy=api,read,write,test,rest-api
                             """.trimIndent()
                         } else {
                             """
-# 1. Walled Garden IP للوصول بدون تسجيل الدخول على v6
+# === ABOTALAL TV — RouterOS v6 Complete Setup ===
+# 1) Walled Garden IP للوصول بدون تسجيل دخول على v6
 /ip hotspot walled-garden ip
-add action=accept comment="ABOTALAL_TV_FREE" disabled=no dst-address=$hostTarget dst-port=$livePort protocol=tcp server=${cfg.mikrotikHotspotServer}
+add action=accept comment="ABOTALAL_TV_FREE_MAIN" disabled=no dst-address=$hostTarget dst-port=$livePort protocol=tcp server=${cfg.mikrotikHotspotServer}
+add action=accept comment="ABOTALAL_TV_FREE_80" disabled=no dst-address=$hostTarget dst-port=80 protocol=tcp server=${cfg.mikrotikHotspotServer}
+/ip hotspot walled-garden
+add action=allow comment="ABOTALAL_TV_DOMAIN" dst-host=abotalal.tv
 
-# 2. استثناء الترافيك من حساب الكرت وتحديد أولوية البث المحلي
+# 2) Address List
 /ip firewall address-list
 add address=$hostTarget list=${cfg.mikrotikFreeAddressList} comment="ABOTALAL_SERVER"
 
+# 3) تحويل المنفذ 80 إلى $livePort (دخول عبر IP فقط بدون بورت)
+/ip firewall nat
+add chain=dstnat dst-address=$hostTarget protocol=tcp dst-port=80 action=dst-nat to-addresses=$hostTarget to-ports=$livePort comment="ABOTALAL_PORTLESS_80_TO_$livePort"
+
+# 4) DNS Static (اسم نطاق محلي)
+/ip dns static
+add name=abotalal.tv address=$hostTarget comment="ABOTALAL_TV_LOCAL_DNS"
+
+# 5) Mangle + Simple Queue (أولوية محلية عالية)
 /ip firewall mangle
 add action=mark-connection chain=forward comment="ABOTALAL_CONN" dst-address=$hostTarget new-connection-mark=abotalal_conn passthrough=yes
 add action=mark-packet chain=forward connection-mark=abotalal_conn new-packet-mark=abotalal_pkt passthrough=no
 
 /queue simple
-add max-limit=500M/500M name="ABOTALAL_TV_FREE_QUEUE" packet-marks=abotalal_pkt target=""
+add max-limit=500M/500M name="ABOTALAL_TV_FREE_QUEUE" packet-marks=abotalal_pkt target="" comment="ABOTALAL Local Bypass v6"
 
-# 3. تفعيل منفذ API v6
+# 6) تفعيل منفذ API v6 (المنفذ الافتراضي 8728)
 /ip service set api port=${cfg.mikrotikPort} disabled=no
+/user group add name=abotalal_api policy=api,read,write,test
                             """.trimIndent()
                         }
                     }
@@ -532,7 +564,24 @@ add max-limit=500M/500M name="ABOTALAL_TV_FREE_QUEUE" packet-marks=abotalal_pkt 
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, tint = DeepNavyVoid)
                         Spacer(Modifier.width(6.dp))
-                        Text("نسخ أوامر MikroTik ($guideRosVersion)", color = DeepNavyVoid, fontWeight = FontWeight.Black)
+                        Text("نسخ سكربت MikroTik ($guideRosVersion)", color = DeepNavyVoid, fontWeight = FontWeight.Black)
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = SubtleBorder)
+                    Spacer(Modifier.height(8.dp))
+                    Text("خطوات الإعداد بالترتيب (دليل عربي شامل):", style = MaterialTheme.typography.titleSmall, color = RoyalGold)
+                    Spacer(Modifier.height(4.dp))
+                    val steps = listOf(
+                        "1. ثبّت عنوان IP لهاتف الخادم من Winbox عبر IP → DHCP Server → Leases → Make Static (مثال: $hostTarget).",
+                        "2. اختر إصدار الراوتر الصحيح أعلاه (v7 أو v6) ثم اضغط زر نسخ السكربت.",
+                        "3. افتح New Terminal داخل Winbox والصق السكربت ثم اضغط Enter.",
+                        "4. لتفعيل الدخول بدون رقم بورت: يكفي فتح http://$hostTarget أو http://abotalal.tv وستحوّله قاعدة NAT تلقائياً إلى المنفذ $livePort.",
+                        "5. الفرق بين v6 و v7: في v6 يُستخدم Binary API على المنفذ 8728، وفي v7 يمكنك استخدام REST API عبر www (منفذ 80) بالإضافة إلى API 8728.",
+                        "6. أضف زر الاستراحة داخل صفحة Hotspot login.html برابط <a href=\"http://$hostTarget\">دخول استراحة ABOTALAL TV</a>."
+                    )
+                    steps.forEach { step ->
+                        Text(step, style = MaterialTheme.typography.bodySmall, color = SoftSilver, modifier = Modifier.padding(vertical = 2.dp))
                     }
                 }
 

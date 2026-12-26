@@ -98,6 +98,10 @@ fun SeriesEditorScreen(
     }
     var status by remember(existingSeries) { mutableStateOf(existingSeries?.status ?: "مستمر") }
     var accessType by remember(existingSeries) { mutableStateOf(existingSeries?.accessType ?: "FREE") }
+    var youtubePlaylistUrl by remember(existingSeries) { mutableStateOf(existingSeries?.youtubePlaylistUrl ?: "") }
+    var playlistAutoSyncEnabled by remember(existingSeries) { mutableStateOf(existingSeries?.playlistAutoSyncEnabled ?: false) }
+    var downloadEnabled by remember(existingSeries) { mutableStateOf(existingSeries?.downloadEnabled ?: true) }
+    var downloadAccessType by remember(existingSeries) { mutableStateOf(existingSeries?.downloadAccessType ?: "INHERIT") }
 
     val posterPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { onImportMedia(it, "posters") { m -> posterPath = m.relativePath } }
@@ -449,6 +453,63 @@ fun SeriesEditorScreen(
                     }
                 }
 
+                // YouTube Playlist Option Card
+                BlueHeaderFormCard(title = "قائمة تشغيل YouTube (اختياري)", icon = Icons.Default.PlaylistPlay) {
+                    Text(
+                        "أضف رابط قائمة تشغيل YouTube ليتم جلب الفيديوهات تلقائياً كحلقات رسمية مع إشعارات عند إضافة أي فيديو جديد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkMuted
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = youtubePlaylistUrl,
+                        onValueChange = { youtubePlaylistUrl = it },
+                        placeholder = { Text("https://www.youtube.com/playlist?list=PL...") },
+                        label = { Text("رابط قائمة تشغيل YouTube") },
+                        colors = abotalalLightFieldColors(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("series_yt_playlist_input")
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("مزامنة تلقائية وإشعار بالحلقات الجديدة", color = InkDark, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(checked = playlistAutoSyncEnabled, onCheckedChange = { playlistAutoSyncEnabled = it })
+                    }
+                }
+
+                // Download Control Card
+                BlueHeaderFormCard(title = "التحكم في زر التحميل لهذا المسلسل", icon = Icons.Default.Download) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("تفعيل زر التحميل للمستخدمين", color = InkDark, fontWeight = FontWeight.Bold)
+                        Switch(checked = downloadEnabled, onCheckedChange = { downloadEnabled = it })
+                    }
+                    if (downloadEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                "INHERIT" to "حسب إعداد الإدارة",
+                                "FREE" to "تحميل مجاني",
+                                "PAID" to "مدفوع (مشتركين فقط)",
+                                "DISABLED" to "معطّل"
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = downloadAccessType == key,
+                                    onClick = { downloadAccessType = key },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Bottom Save & Cancel Action Pills matching Screenshot 4
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
@@ -497,7 +558,12 @@ fun SeriesEditorScreen(
                                     isNew = isNew,
                                     episodeDurationMin = episodeDurationMin.toIntOrNull() ?: 45,
                                     firstAirDate = firstAirDate.trim(),
-                                    genresJson = Json.encodeToString(finalGenres)
+                                    genresJson = Json.encodeToString(finalGenres),
+                                    youtubePlaylistUrl = youtubePlaylistUrl.trim(),
+                                    playlistAutoSyncEnabled = playlistAutoSyncEnabled,
+                                    playlistLastSyncAt = existingSeries?.playlistLastSyncAt ?: 0L,
+                                    downloadEnabled = downloadEnabled,
+                                    downloadAccessType = downloadAccessType
                                 )
                             )
                         },
@@ -1067,6 +1133,8 @@ fun SeriesManageScreen(
     onBatchUploadEpisodes: (Long, Int, String, String, List<Uri>) -> Unit,
     onCancelBatch: () -> Unit,
     onOpenFolderImport: (Long, Long) -> Unit = { _, _ -> },
+    onSyncYoutubePlaylist: (String) -> Unit = {},
+    isSyncingPlaylist: Boolean = false,
     onPlayEpisode: (String, String, Boolean, String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -1174,6 +1242,25 @@ fun SeriesManageScreen(
                                 Icon(Icons.Default.FolderCopy, contentDescription = null, tint = RoyalBlue)
                                 Spacer(Modifier.width(6.dp))
                                 Text("استيراد الحلقات تلقائياً من مجلد الجهاز (SAF)")
+                            }
+                            if (series.youtubePlaylistUrl.isNotBlank()) {
+                                Button(
+                                    onClick = { onSyncYoutubePlaylist(series.youtubePlaylistUrl) },
+                                    enabled = !isSyncingPlaylist,
+                                    colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                                    modifier = Modifier.fillMaxWidth().testTag("sync_youtube_playlist_btn")
+                                ) {
+                                    if (isSyncingPlaylist) {
+                                        CircularProgressIndicator(color = CrispWhite, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Default.Sync, contentDescription = null)
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (isSyncingPlaylist) "جاري مزامنة قائمة YouTube..." else "مزامنة قائمة تشغيل YouTube الآن",
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
                             }
                         }
                     }
@@ -1305,6 +1392,8 @@ private fun EpisodeEditorDialog(
     var thumbPath by remember { mutableStateOf(existing?.thumbnailPath ?: "") }
     var subPath by remember { mutableStateOf(existing?.subtitlePath ?: "") }
     var accessType by remember { mutableStateOf(existing?.accessType ?: "FREE") }
+    var downloadEnabled by remember { mutableStateOf(existing?.downloadEnabled ?: true) }
+    var downloadAccessType by remember { mutableStateOf(existing?.downloadAccessType ?: "INHERIT") }
 
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { onImportMedia(it, "videos") { m -> videoPath = m.relativePath; sizeBytes = m.sizeBytes } }
@@ -1374,6 +1463,21 @@ private fun EpisodeEditorDialog(
                     FilterChip(selected = accessType == "FREE", onClick = { accessType = "FREE" }, label = { Text("مجانية") })
                     FilterChip(selected = accessType == "PAID", onClick = { accessType = "PAID" }, label = { Text("مدفوعة") })
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("إظهار زر التحميل", style = MaterialTheme.typography.labelMedium, color = InkDark, fontWeight = FontWeight.Bold)
+                    Switch(checked = downloadEnabled, onCheckedChange = { downloadEnabled = it })
+                }
+                if (downloadEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("INHERIT" to "عام", "FREE" to "مجاني", "PAID" to "مدفوع", "DISABLED" to "إيقاف").forEach { (k, l) ->
+                            FilterChip(selected = downloadAccessType == k, onClick = { downloadAccessType = k }, label = { Text(l) })
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1397,7 +1501,12 @@ private fun EpisodeEditorDialog(
                         accessType = accessType,
                         viewCount = existing?.viewCount ?: 0L,
                         sourceType = detectedType,
-                        videoUrl = resolvedUrl
+                        videoUrl = resolvedUrl,
+                        youtubeVideoId = existing?.youtubeVideoId?.ifBlank {
+                            com.example.media.YouTubePlaylistFetcher.extractVideoId(resolvedUrl).orEmpty()
+                        } ?: com.example.media.YouTubePlaylistFetcher.extractVideoId(resolvedUrl).orEmpty(),
+                        downloadEnabled = downloadEnabled,
+                        downloadAccessType = downloadAccessType
                     )
                 )
             }) { Text("حفظ الحلقة") }

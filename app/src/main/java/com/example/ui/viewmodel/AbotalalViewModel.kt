@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.AbotalalApplication
 import com.example.data.db.*
 import com.example.data.model.EpisodeDisplayConfig
+import com.example.data.model.FallbackImagesConfig
 import com.example.data.model.HeroSliderConfig
+import com.example.data.model.LiveStudioOverlayConfig
 import com.example.data.model.LoungeIconConfig
 import com.example.data.model.LoungeIdentityConfig
 import com.example.data.model.OccasionThemeConfig
@@ -23,11 +25,14 @@ import com.example.media.StoredFileItem
 import com.example.media.StreamCheckResult
 import com.example.media.StreamValidator
 import com.example.media.UploadProgressState
+import com.example.media.VideoThumbnailExtractor
+import com.example.media.YouTubePlaylistFetcher
 import com.example.mikrotik.MikroTikActiveClient
 import com.example.mikrotik.MikroTikTestResult
 import com.example.network.DeviceMemoryInfo
 import com.example.network.NetworkStatusInfo
 import com.example.notifications.AppNotificationHelper
+import com.example.server.ScreenBroadcastState
 import com.example.server.StreamingForegroundService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -146,6 +151,16 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
     val iconConfig: StateFlow<LoungeIconConfig> = repo.iconConfig
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoungeIconConfig())
 
+    val fallbackImages: StateFlow<FallbackImagesConfig> = repo.fallbackImages
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FallbackImagesConfig())
+
+    val liveStudioOverlay: StateFlow<LiveStudioOverlayConfig> = repo.liveStudioOverlay
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LiveStudioOverlayConfig())
+
+    val screenBroadcastState: StateFlow<ScreenBroadcastState> = app.screenBroadcastManager.state
+
+    val screenLatestFrame: StateFlow<ByteArray?> = app.screenBroadcastManager.latestFrame
+
     val topEpisodes: StateFlow<List<EpisodeEntity>> = repo.observeTopEpisodes(10)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -191,6 +206,9 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
     private val _folderImportStatus = MutableStateFlow<String?>(null)
     val folderImportStatus: StateFlow<String?> = _folderImportStatus.asStateFlow()
 
+    private val _isSyncingPlaylist = MutableStateFlow(false)
+    val isSyncingPlaylist: StateFlow<Boolean> = _isSyncingPlaylist.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -213,7 +231,18 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
             }
         }
         startSystemTelemetryTicker()
+        startYoutubePlaylistAutoSyncLoop()
         refreshFiles()
+    }
+
+    private fun startYoutubePlaylistAutoSyncLoop() {
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(15_000L)
+            while (isActive) {
+                runCatching { syncAllAutoYoutubePlaylists(silent = true) }
+                delay(30 * 60_000L) // every 30 minutes
+            }
+        }
     }
 
     private fun startSystemTelemetryTicker() {
@@ -450,6 +479,93 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteEpisode(episode: EpisodeEntity) {
         viewModelScope.launch { repo.deleteEpisode(episode) }
+    }
+
+    fun syncSeriesYoutubePlaylist(seriesId: Long, customPlaylistUrl: String? = null, silent: Boolean = false) {
+        viewModelScope.launch {
+            val series = repo.getSeriesById(seriesId) ?: return@launch
+            val urlToSync = customPlaylistUrl?.trim()?.ifBlank { series.youtubePlaylistUrl } ?: series.youtubePlaylistUrl
+            if (urlToSync.isBlank()) {
+                if (!silent) showToast("أضف رابط قائمة تشغيل YouTube أولاً لهذا المسلسل")
+                return@launch
+            }
+            if (!silent) _isSyncingPlaylist.value = true
+            val result = YouTubePlaylistFetcher.fetchPlaylist(urlToSync)
+            if (result.error != null || result.videos.isEmpty()) {
+                if (!silent) showToast(result.error ?: "لم يتم العثور على فيديوهات في القائمة")
+                _isSyncingPlaylist.value = false
+                return@launch
+            }
+
+            val seasons = repo.getSeasonsSnapshot(seriesId)
+            val defaultSeasonId = seasons.firstOrNull()?.id
+                ?: repo.saveSeason(SeasonEntity(seriesId = seriesId, seasonNumber = 1, title = "الموسم 1"))
+            val existingEpisodes = repo.getEpisodesBySeriesSnapshot(seriesId)
+            val existingYtIds = existingEpisodes.mapNotNull { it.youtubeVideoId.takeIf(String::isNotBlank) }.toMutableSet()
+            var nextEpNum = (existingEpisodes.maxOfOrNull { it.episodeNumber } ?: 0) + 1
+            var addedCount = 0
+
+            for (vid in result.videos) {
+                if (vid.videoId in existingYtIds) continue
+                val ep = EpisodeEntity(
+                    seriesId = seriesId,
+                    seasonId = defaultSeasonId,
+                    episodeNumber = nextEpNum,
+                    title = vid.title,
+                    description = vid.description.take(400),
+                    thumbnailPath = vid.thumbnailUrl,
+                    videoPath = "",
+                    qualityLabel = "HD",
+                    status = "ACTIVE",
+                    accessType = series.accessType,
+                    sourceType = "YOUTUBE",
+                    videoUrl = vid.url,
+                    youtubeVideoId = vid.videoId,
+                    downloadEnabled = series.downloadEnabled,
+                    downloadAccessType = series.downloadAccessType
+                )
+                val epId = repo.saveEpisode(ep)
+                existingYtIds.add(vid.videoId)
+                addedCount++
+                nextEpNum++
+
+                repo.maybeAutoNotifyNewContent(
+                    type = "NEW_EPISODE",
+                    title = "حلقة جديدة من YouTube: ${series.title} - ح${ep.episodeNumber}",
+                    body = ep.title,
+                    categoryId = series.categoryId,
+                    contentType = "SERIES",
+                    contentId = seriesId
+                )?.let { notif ->
+                    server.pushNotificationToClients(notif)
+                    AppNotificationHelper.postContentNotification(app, (epId + 8000).toInt(), notif.title, notif.body, "SERIES", seriesId)
+                }
+            }
+
+            repo.saveSeries(
+                series.copy(
+                    youtubePlaylistUrl = urlToSync,
+                    playlistLastSyncAt = System.currentTimeMillis()
+                )
+            )
+            repo.logActivity("مزامنة قائمة YouTube", "${series.title}: إضافة $addedCount حلقة جديدة (الإجمالي ${result.videos.size})")
+            if (!silent) {
+                _isSyncingPlaylist.value = false
+                showToast(
+                    if (addedCount > 0) "تمت إضافة $addedCount حلقة جديدة من قائمة YouTube بنجاح"
+                    else "القائمة محدّثة بالكامل (${result.videos.size} فيديو — لا توجد حلقات جديدة)"
+                )
+            }
+        }
+    }
+
+    private suspend fun syncAllAutoYoutubePlaylists(silent: Boolean = true) {
+        val autoSeries = repo.getAllSeriesSnapshot().filter {
+            it.youtubePlaylistUrl.isNotBlank() && it.playlistAutoSyncEnabled
+        }
+        autoSeries.forEach { s ->
+            syncSeriesYoutubePlaylist(s.id, s.youtubePlaylistUrl, silent = silent)
+        }
     }
 
     fun uploadBatchEpisodes(
@@ -938,6 +1054,93 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun saveFallbackImages(config: FallbackImagesConfig) {
+        viewModelScope.launch {
+            repo.saveFallbackImages(config)
+            server.pushThemeUpdateToClients()
+            repo.logActivity("تحديث الصور البديلة", "تم تحديث الصور الافتراضية للمحتوى")
+            showToast("تم حفظ الصور البديلة وتطبيقها على الاستراحة وتطبيق المشاهد")
+        }
+    }
+
+    fun saveLiveStudioOverlay(config: LiveStudioOverlayConfig, pushNow: Boolean = true) {
+        viewModelScope.launch {
+            var updated = config
+            val liveCategories = repo.getCategoriesSnapshot()
+            val liveCatId = liveCategories.firstOrNull { it.slug == "live_tv" }?.id
+                ?: liveCategories.firstOrNull { it.sectionType == "LIVE" }?.id
+                ?: liveCategories.firstOrNull()?.id
+                ?: 1L
+            val st = server.status.value
+            val studioStreamUrl = when (config.activeSourceType) {
+                "SCREEN" -> "${st.loungeUrl.ifBlank { "http://${st.localIp}:${st.port}" }}/live/studio/screen.mjpg"
+                "URL" -> config.activeSourceUrl.trim()
+                "LOCAL_VIDEO" -> if (config.activeSourceLocalPath.isNotBlank()) {
+                    "${st.loungeUrl.ifBlank { "http://${st.localIp}:${st.port}" }}/media/asset?path=${java.net.URLEncoder.encode(config.activeSourceLocalPath, "UTF-8")}"
+                } else ""
+                "AUDIO" -> config.activeSourceUrl.trim().ifBlank {
+                    if (config.activeSourceLocalPath.isNotBlank()) {
+                        "${st.loungeUrl.ifBlank { "http://${st.localIp}:${st.port}" }}/media/asset?path=${java.net.URLEncoder.encode(config.activeSourceLocalPath, "UTF-8")}"
+                    } else ""
+                }
+                else -> config.activeSourceUrl.trim()
+            }
+            val detectedSourceType = when (config.activeSourceType) {
+                "SCREEN" -> "STUDIO_MJPEG"
+                "LOCAL_VIDEO" -> "MP4"
+                "AUDIO" -> "AUDIO_STREAM"
+                else -> StreamValidator.detectSourceType(studioStreamUrl, "HLS")
+            }
+
+            if (studioStreamUrl.isNotBlank()) {
+                val existingCh = if (config.studioChannelId > 0L) repo.getLiveChannelById(config.studioChannelId) else null
+                val chEntity = (existingCh ?: LiveChannelEntity(
+                    categoryId = liveCatId,
+                    name = config.studioTitle.ifBlank { "بث استوديو ABOTALAL TV" },
+                    streamUrl = studioStreamUrl,
+                    categoryGroup = "استوديو ABOTALAL",
+                    qualityLabel = "LIVE"
+                )).copy(
+                    name = config.studioTitle.ifBlank { "بث استوديو ABOTALAL TV" },
+                    description = config.studioDescription,
+                    streamUrl = studioStreamUrl,
+                    sourceType = detectedSourceType,
+                    logoPath = config.logoPath,
+                    isActive = true,
+                    isStreamingEnabled = config.isLiveOnAir,
+                    qualityLabel = if (config.activeSourceType == "SCREEN") "SCREEN LIVE" else "LIVE"
+                )
+                val chId = repo.saveLiveChannel(chEntity)
+                updated = config.copy(studioChannelId = chId)
+            }
+
+            repo.saveLiveStudioOverlay(updated)
+            if (pushNow) {
+                server.pushStudioOverlayUpdate()
+            }
+            app.screenBroadcastManager.updateSettings(
+                fps = updated.screenFps,
+                quality = updated.screenQuality,
+                maxWidth = updated.screenMaxWidth
+            )
+            if (!pushNow) return@launch
+            repo.logActivity("تحديث استوديو البث", "${updated.studioTitle} (${updated.activeSourceType})")
+            showToast(if (updated.isLiveOnAir) "تم تحديث البث المباشر والشريط والشعار فوراً!" else "تم حفظ إعدادات الاستوديو")
+        }
+    }
+
+    fun setScreenBroadcastPaused(paused: Boolean) {
+        app.screenBroadcastManager.setPaused(paused)
+    }
+
+    fun stopScreenBroadcast() {
+        StreamingForegroundService.stopScreenProjection(app)
+        viewModelScope.launch {
+            val cur = repo.getLiveStudioOverlaySnapshot()
+            saveLiveStudioOverlay(cur.copy(isLiveOnAir = false))
+        }
+    }
+
     fun saveHeroSlide(slide: HeroSlideEntity) {
         viewModelScope.launch {
             repo.saveHeroSlide(slide)
@@ -1196,7 +1399,8 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
         sectionType: String,
         targetSeriesId: Long,
         targetSeasonId: Long,
-        selectedItems: List<ScannedMediaCandidate>
+        selectedItems: List<ScannedMediaCandidate>,
+        autoExtractVideoCovers: Boolean = true
     ) {
         if (selectedItems.isEmpty()) return
         viewModelScope.launch {
@@ -1254,6 +1458,16 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
 
                     repo.saveMediaFile(media.copy(linkedContentType = sectionType))
 
+                    // Auto-extract a crisp video frame JPEG as cover/thumbnail when importing videos
+                    val extractedThumbPath = if (autoExtractVideoCovers && candidate.mediaType == "VIDEO") {
+                        VideoThumbnailExtractor.extractFrameToPosters(
+                            context = app,
+                            storage = storage,
+                            sourceUri = candidate.safUriString.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                            localRelativePath = media.relativePath
+                        )
+                    } else ""
+
                     when (sectionType.uppercase()) {
                         "SERIES", "EPISODES" -> {
                             val resolvedSeriesId = if (targetSeriesId > 0L) targetSeriesId else {
@@ -1261,6 +1475,7 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
                                     SeriesEntity(
                                         categoryId = categoryId,
                                         title = candidate.detectedTitle,
+                                        posterPath = extractedThumbPath,
                                         seasonsCount = 1
                                     )
                                 )
@@ -1275,6 +1490,7 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
                                     seasonId = resolvedSeasonId,
                                     episodeNumber = candidate.detectedEpisodeNumber,
                                     title = candidate.detectedTitle,
+                                    thumbnailPath = extractedThumbPath,
                                     videoPath = media.relativePath,
                                     fileSizeBytes = media.sizeBytes,
                                     qualityLabel = candidate.detectedQuality,
@@ -1287,6 +1503,7 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
                                 MovieEntity(
                                     categoryId = categoryId,
                                     title = candidate.detectedTitle,
+                                    posterPath = extractedThumbPath,
                                     videoPath = media.relativePath,
                                     fileSizeBytes = media.sizeBytes,
                                     qualityLabel = candidate.detectedQuality,
@@ -1299,6 +1516,7 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
                                 ProgramEntity(
                                     categoryId = categoryId,
                                     title = candidate.detectedTitle,
+                                    posterPath = extractedThumbPath,
                                     videoPath = media.relativePath,
                                     fileSizeBytes = media.sizeBytes,
                                     qualityLabel = candidate.detectedQuality,
@@ -1351,7 +1569,7 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
             refreshFiles()
             _isScanningFolder.value = false
             _folderImportStatus.value = "اكتمل الاستيراد بنجاح: $importedCount عنصر"
-            showToast("تم استيراد $importedCount عنصر بنجاح")
+            showToast("تم استيراد $importedCount عنصر بنجاح${if (autoExtractVideoCovers) " مع استخراج صور الأغلفة تلقائياً" else ""}")
         }
     }
 
@@ -1404,29 +1622,47 @@ class AbotalalViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun updateServerEndpoint(customIp: String, port: Int, customAlias: String) {
+    fun updateServerEndpoint(customIp: String, port: Int, customAlias: String, includePortInUrl: Boolean? = null) {
         viewModelScope.launch {
             val current = repo.getServerSettingsSnapshot()
-            val cleanPort = port.coerceIn(1024, 65535)
+            val cleanPort = if (port == 80) 80 else port.coerceIn(1024, 65535)
             val updated = current.copy(
                 customHostIp = customIp.trim(),
                 httpPort = cleanPort,
-                customLoungeAlias = customAlias.trim()
+                customLoungeAlias = customAlias.trim(),
+                includePortInUrl = includePortInUrl ?: current.includePortInUrl
             )
             repo.saveServerSettings(updated)
-            repo.logActivity("تحديث عنوان البث", "IP=${updated.customHostIp.ifBlank { "تلقائي" }} Port=$cleanPort Alias=${updated.customLoungeAlias}")
+            repo.logActivity("تحديث عنوان البث", "IP=${updated.customHostIp.ifBlank { "تلقائي" }} Port=$cleanPort IncludePort=${updated.includePortInUrl} Alias=${updated.customLoungeAlias}")
             if (server.status.value.isRunning && current.httpPort != cleanPort) {
                 StreamingForegroundService.restartServer(app)
             }
-            showToast("تم تحديث عنوان IP ورابط الاستراحة")
+            val msg = if (cleanPort == 80) {
+                "تم ضبط المنفذ 80 — ملاحظة: إن لم يسمح Android بالربط المباشر استخدم 8080 مع تحويل NAT في MikroTik"
+            } else "تم تحديث عنوان IP ورابط الاستراحة"
+            showToast(msg)
         }
     }
 
     fun resetCustomEndpoint() {
         viewModelScope.launch {
             val current = repo.getServerSettingsSnapshot()
-            repo.saveServerSettings(current.copy(customHostIp = "", customLoungeAlias = ""))
+            repo.saveServerSettings(current.copy(customHostIp = "", customLoungeAlias = "", includePortInUrl = true))
             showToast("تمت استعادة عنوان IP التلقائي للواي فاي")
+        }
+    }
+
+    fun saveDownloadSettings(enabled: Boolean, defaultMode: String) {
+        viewModelScope.launch {
+            val current = repo.getServerSettingsSnapshot()
+            repo.saveServerSettings(
+                current.copy(
+                    downloadsGlobalEnabled = enabled,
+                    downloadsDefaultMode = defaultMode
+                )
+            )
+            repo.logActivity("تحديث إعدادات التحميل", "مفعل=$enabled الوضع=$defaultMode")
+            showToast("تم تحديث إعدادات التحميل العامة")
         }
     }
 

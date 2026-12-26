@@ -158,6 +158,25 @@ class LoungeApiClient {
         }
     }
 
+    suspend fun checkDownloadAccess(
+        baseUrl: String,
+        token: String,
+        type: String,
+        id: Long
+    ): DownloadCheckResponse = withContext(Dispatchers.IO) {
+        runCatching {
+            val enc = URLEncoder.encode(token, "UTF-8")
+            val req = Request.Builder().url("$baseUrl/api/v1/download/check/$type/$id?token=$enc").get().build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                runCatching { json.decodeFromString<DownloadCheckResponse>(raw) }
+                    .getOrElse { DownloadCheckResponse(false, "تعذر التحقق من صلاحية التحميل (${resp.code})") }
+            }
+        }.getOrElse {
+            DownloadCheckResponse(false, "تعذر الاتصال بالاستراحة للتحقق من التحميل")
+        }
+    }
+
     suspend fun toggleFavorite(baseUrl: String, token: String, type: String, id: Long): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val body = json.encodeToString(FavoriteToggleRequest(token, type, id)).toRequestBody(jsonMedia)
@@ -214,34 +233,58 @@ class LoungeApiClient {
         contentId: Long,
         destFile: File,
         onProgress: (Float) -> Unit
+    ): Result<File> = downloadFileWithMetrics(
+        fullUrl = "$baseUrl/media/asset?path=${URLEncoder.encode(relPath, "UTF-8")}&token=${URLEncoder.encode(token, "UTF-8")}&download=1&type=$contentType&id=$contentId",
+        destFile = destFile,
+        expectedTotalBytes = 0L,
+        isCancelled = { false },
+        onMetrics = { pct, _, _, _ -> onProgress(pct) }
+    )
+
+    suspend fun downloadFileWithMetrics(
+        fullUrl: String,
+        destFile: File,
+        expectedTotalBytes: Long,
+        isCancelled: () -> Boolean,
+        onMetrics: (progress: Float, downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val encPath = URLEncoder.encode(relPath, "UTF-8")
-            val encTok = URLEncoder.encode(token, "UTF-8")
-            val url = "$baseUrl/media/asset?path=$encPath&token=$encTok&download=1&type=$contentType&id=$contentId"
-            val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
+            val req = Request.Builder().url(fullUrl).get().build()
+            val call = client.newCall(req)
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) error("تعذر التحميل (${resp.code})")
                 val body = resp.body ?: error("ملف فارغ")
-                val total = body.contentLength()
+                val total = body.contentLength().takeIf { it > 0L } ?: expectedTotalBytes
                 destFile.parentFile?.mkdirs()
+                val startNs = System.nanoTime()
+                var lastEmitMs = 0L
                 body.byteStream().use { input ->
                     destFile.outputStream().use { output ->
-                        val buf = ByteArray(16 * 1024)
+                        val buf = ByteArray(32 * 1024)
                         var copied = 0L
                         while (true) {
+                            if (isCancelled()) {
+                                call.cancel()
+                                error("تم إلغاء التحميل")
+                            }
                             val r = input.read(buf)
                             if (r <= 0) break
                             output.write(buf, 0, r)
                             copied += r
-                            if (total > 0) {
-                                onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastEmitMs >= 120L || (total > 0 && copied >= total)) {
+                                lastEmitMs = nowMs
+                                val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.15)
+                                val speed = (copied / elapsedSec).toLong()
+                                val pct = if (total > 0) (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0.5f
+                                onMetrics(pct, copied, total, speed)
                             }
                         }
                         output.flush()
+                        val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.15)
+                        onMetrics(1f, copied, total.coerceAtLeast(copied), (copied / elapsedSec).toLong())
                     }
                 }
-                onProgress(1f)
                 destFile
             }
         }

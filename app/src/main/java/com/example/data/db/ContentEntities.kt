@@ -75,6 +75,11 @@ data class SeriesEntity(
     val episodeDurationMin: Int = 45,
     val firstAirDate: String = "",
     val genresJson: String = "[]",
+    val youtubePlaylistUrl: String = "",
+    val playlistAutoSyncEnabled: Boolean = false,
+    val playlistLastSyncAt: Long = 0L,
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT", // INHERIT, FREE, PAID, DISABLED
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -140,6 +145,9 @@ data class EpisodeEntity(
     val viewCount: Long = 0,
     val sourceType: String = "LOCAL", // LOCAL, URL, YOUTUBE, HLS, DASH, RTSP
     val videoUrl: String = "",
+    val youtubeVideoId: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT", // INHERIT, FREE, PAID, DISABLED
     val addedAt: Long = System.currentTimeMillis()
 )
 
@@ -185,6 +193,8 @@ data class MovieEntity(
     val isNew: Boolean = true,
     val sourceType: String = "LOCAL", // LOCAL, URL, YOUTUBE, HLS, DASH
     val videoUrl: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT", // INHERIT, FREE, PAID, DISABLED
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -221,6 +231,8 @@ data class ProgramEntity(
     val isNew: Boolean = true,
     val sourceType: String = "LOCAL", // LOCAL, URL, YOUTUBE, HLS, DASH
     val videoUrl: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT", // INHERIT, FREE, PAID, DISABLED
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -287,6 +299,8 @@ data class AudioFileEntity(
     val playCount: Long = 0,
     val sourceType: String = "LOCAL", // LOCAL, URL, YOUTUBE
     val audioUrl: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT", // INHERIT, FREE, PAID, DISABLED
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -320,6 +334,8 @@ data class BookEntity(
     val isVisible: Boolean = true,
     val sortOrder: Int = 0,
     val downloadCount: Long = 0,
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT", // INHERIT, FREE, PAID, DISABLED
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -357,6 +373,8 @@ data class AndroidAppEntity(
     val isVisible: Boolean = true,
     val sortOrder: Int = 0,
     val downloadCount: Long = 0,
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT", // INHERIT, FREE, PAID, DISABLED
     val createdAt: Long = System.currentTimeMillis()
 )
 

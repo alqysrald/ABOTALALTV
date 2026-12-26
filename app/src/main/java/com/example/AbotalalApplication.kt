@@ -10,6 +10,7 @@ import com.example.mikrotik.MikroTikClient
 import com.example.network.NetworkInfoProvider
 import com.example.security.SecurityManager
 import com.example.server.LocalStreamingServer
+import com.example.server.ScreenBroadcastManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,13 +28,15 @@ class AbotalalApplication : Application() {
     val mikroTikClient by lazy { MikroTikClient() }
     val streamValidator by lazy { StreamValidator() }
     val backupManager by lazy { BackupManager(this, repository, storageManager) }
+    val screenBroadcastManager by lazy { ScreenBroadcastManager(this) }
     val streamingServer by lazy {
         LocalStreamingServer(
             context = this,
             repository = repository,
             storageManager = storageManager,
             securityManager = securityManager,
-            networkInfoProvider = networkInfoProvider
+            networkInfoProvider = networkInfoProvider,
+            screenBroadcastManager = screenBroadcastManager
         )
     }
 

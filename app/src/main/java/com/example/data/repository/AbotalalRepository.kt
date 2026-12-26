@@ -5,7 +5,9 @@ import androidx.room.withTransaction
 import com.example.data.db.*
 import com.example.data.model.BackupArchivePayload
 import com.example.data.model.EpisodeDisplayConfig
+import com.example.data.model.FallbackImagesConfig
 import com.example.data.model.HeroSliderConfig
+import com.example.data.model.LiveStudioOverlayConfig
 import com.example.data.model.LoungeIconConfig
 import com.example.data.model.LoungeIdentityConfig
 import com.example.data.model.OccasionThemeConfig
@@ -90,6 +92,18 @@ class AbotalalRepository(
         else runCatching { json.decodeFromString<LoungeIconConfig>(raw) }.getOrDefault(LoungeIconConfig())
     }
 
+    val fallbackImages: Flow<FallbackImagesConfig> = db.settingsDao().observeAll().map { list ->
+        val raw = list.firstOrNull { it.key == KEY_FALLBACK_IMAGES_JSON }?.value
+        if (raw.isNullOrBlank()) FallbackImagesConfig()
+        else runCatching { json.decodeFromString<FallbackImagesConfig>(raw) }.getOrDefault(FallbackImagesConfig())
+    }
+
+    val liveStudioOverlay: Flow<LiveStudioOverlayConfig> = db.settingsDao().observeAll().map { list ->
+        val raw = list.firstOrNull { it.key == KEY_STUDIO_OVERLAY_JSON }?.value
+        if (raw.isNullOrBlank()) LiveStudioOverlayConfig()
+        else runCatching { json.decodeFromString<LiveStudioOverlayConfig>(raw) }.getOrDefault(LiveStudioOverlayConfig())
+    }
+
     suspend fun ensureInitialized() {
         val existingCats = db.categoryDao().getAll()
         if (existingCats.isEmpty()) {
@@ -132,6 +146,12 @@ class AbotalalRepository(
         }
         if (db.settingsDao().getByKey(KEY_ICON_CONFIG_JSON) == null) {
             saveIconConfig(LoungeIconConfig())
+        }
+        if (db.settingsDao().getByKey(KEY_FALLBACK_IMAGES_JSON) == null) {
+            saveFallbackImages(FallbackImagesConfig())
+        }
+        if (db.settingsDao().getByKey(KEY_STUDIO_OVERLAY_JSON) == null) {
+            saveLiveStudioOverlay(LiveStudioOverlayConfig())
         }
     }
 
@@ -231,6 +251,38 @@ class AbotalalRepository(
         )
     }
 
+    suspend fun getFallbackImagesSnapshot(): FallbackImagesConfig {
+        val raw = db.settingsDao().getByKey(KEY_FALLBACK_IMAGES_JSON)?.value
+        return if (raw.isNullOrBlank()) FallbackImagesConfig()
+        else runCatching { json.decodeFromString<FallbackImagesConfig>(raw) }.getOrDefault(FallbackImagesConfig())
+    }
+
+    suspend fun saveFallbackImages(config: FallbackImagesConfig) {
+        db.settingsDao().upsert(
+            SettingsEntity(
+                key = KEY_FALLBACK_IMAGES_JSON,
+                value = json.encodeToString(config),
+                category = "IDENTITY"
+            )
+        )
+    }
+
+    suspend fun getLiveStudioOverlaySnapshot(): LiveStudioOverlayConfig {
+        val raw = db.settingsDao().getByKey(KEY_STUDIO_OVERLAY_JSON)?.value
+        return if (raw.isNullOrBlank()) LiveStudioOverlayConfig()
+        else runCatching { json.decodeFromString<LiveStudioOverlayConfig>(raw) }.getOrDefault(LiveStudioOverlayConfig())
+    }
+
+    suspend fun saveLiveStudioOverlay(config: LiveStudioOverlayConfig) {
+        db.settingsDao().upsert(
+            SettingsEntity(
+                key = KEY_STUDIO_OVERLAY_JSON,
+                value = json.encodeToString(config),
+                category = "STUDIO"
+            )
+        )
+    }
+
     suspend fun getSetting(key: String): String? = db.settingsDao().getByKey(key)?.value
 
     suspend fun putSetting(key: String, value: String, category: String = "GENERAL") {
@@ -282,6 +334,9 @@ class AbotalalRepository(
     suspend fun getSeasonsSnapshot(seriesId: Long): List<SeasonEntity> = db.seasonDao().getBySeries(seriesId)
     suspend fun getAllEpisodesSnapshot(): List<EpisodeEntity> = db.episodeDao().getAll()
     suspend fun getRecentEpisodesSnapshot(limit: Int = 30): List<EpisodeEntity> = db.episodeDao().getRecent(limit)
+    suspend fun getEpisodesBySeriesSnapshot(seriesId: Long): List<EpisodeEntity> = db.episodeDao().getBySeries(seriesId)
+    suspend fun findEpisodeByYoutubeVideoId(seriesId: Long, youtubeVideoId: String): EpisodeEntity? =
+        db.episodeDao().getBySeriesAndYoutubeId(seriesId, youtubeVideoId)
     suspend fun getEpisodeById(id: Long): EpisodeEntity? = db.episodeDao().getById(id)
 
     // Movies
@@ -436,6 +491,22 @@ class AbotalalRepository(
         if (identity.heroBannerPath.isNotBlank()) paths.add(identity.heroBannerPath)
         val occasion = getOccasionSnapshot()
         if (occasion.ambientAudioPath.isNotBlank()) paths.add(occasion.ambientAudioPath)
+        val fallbacks = getFallbackImagesSnapshot()
+        listOf(
+            fallbacks.globalFallbackPath,
+            fallbacks.defaultSeriesPosterPath,
+            fallbacks.defaultMoviePosterPath,
+            fallbacks.defaultEpisodeThumbPath,
+            fallbacks.defaultProgramPosterPath,
+            fallbacks.defaultLiveLogoPath,
+            fallbacks.defaultAudioCoverPath,
+            fallbacks.defaultBookCoverPath,
+            fallbacks.defaultAppIconPath
+        ).filter { it.isNotBlank() }.forEach { paths.add(it) }
+        val studio = getLiveStudioOverlaySnapshot()
+        if (studio.logoPath.isNotBlank()) paths.add(studio.logoPath)
+        if (studio.overlayMediaPath.isNotBlank()) paths.add(studio.overlayMediaPath)
+        if (studio.activeSourceLocalPath.isNotBlank()) paths.add(studio.activeSourceLocalPath)
         return paths
     }
 
@@ -701,6 +772,8 @@ class AbotalalRepository(
         const val KEY_EPISODE_DISPLAY_JSON = "lounge_episode_display_json"
         const val KEY_HERO_SLIDER_JSON = "lounge_hero_slider_json"
         const val KEY_ICON_CONFIG_JSON = "lounge_icon_config_json"
+        const val KEY_FALLBACK_IMAGES_JSON = "lounge_fallback_images_json"
+        const val KEY_STUDIO_OVERLAY_JSON = "lounge_studio_overlay_json"
 
         val SERIES_SUBCATEGORIES = listOf(
             "المسلسلات اليمنية",

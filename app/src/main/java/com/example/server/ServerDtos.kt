@@ -2,7 +2,9 @@ package com.example.server
 
 import com.example.data.db.*
 import com.example.data.model.EpisodeDisplayConfig
+import com.example.data.model.FallbackImagesConfig
 import com.example.data.model.HeroSliderConfig
+import com.example.data.model.LiveStudioOverlayConfig
 import com.example.data.model.LoungeIconConfig
 import com.example.data.model.LoungeIdentityConfig
 import com.example.data.model.OccasionThemeConfig
@@ -21,6 +23,10 @@ data class BootstrapResponse(
     val sliderConfig: HeroSliderConfig = HeroSliderConfig(),
     val episodeDisplay: EpisodeDisplayConfig = EpisodeDisplayConfig(),
     val iconConfig: LoungeIconConfig = LoungeIconConfig(),
+    val fallbackImages: FallbackImagesConfig = FallbackImagesConfig(),
+    val studioOverlay: LiveStudioOverlayConfig = LiveStudioOverlayConfig(),
+    val downloadsGlobalEnabled: Boolean = true,
+    val downloadsDefaultMode: String = "FREE",
     val categories: List<CategoryEntity>,
     val activeNotifications: List<NotificationEntity>
 )
@@ -136,6 +142,18 @@ data class StreamCheckResponse(
 )
 
 @Serializable
+data class DownloadCheckResponse(
+    val allowed: Boolean,
+    val reason: String,
+    val requiresCode: Boolean = false,
+    val accessMode: String = "FREE", // FREE, PAID, DISABLED
+    val fileName: String = "",
+    val fileSizeBytes: Long = 0L,
+    val qualityLabel: String = "",
+    val downloadUrl: String = ""
+)
+
+@Serializable
 data class FavoriteToggleRequest(
     val sessionToken: String,
     val contentType: String,
@@ -182,6 +200,6 @@ data class ServerPingResponse(
 
 @Serializable
 data class WsEnvelope(
-    val type: String, // chat_message, notification_push, theme_updated, account_updated, force_disconnect, chat_send, heartbeat, pong
+    val type: String, // chat_message, notification_push, theme_updated, studio_overlay_updated, account_updated, force_disconnect, chat_send, heartbeat, pong
     val payloadJson: String = ""
 )

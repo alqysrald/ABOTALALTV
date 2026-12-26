@@ -173,6 +173,11 @@ fun AbotalalRootApp(
     val mikrotikTest by vm.mikrotikTestResult.collectAsStateWithLifecycle()
     val mikrotikClients by vm.mikrotikClients.collectAsStateWithLifecycle()
     val streamCheck by vm.streamCheckResult.collectAsStateWithLifecycle()
+    val fallbackImages by vm.fallbackImages.collectAsStateWithLifecycle()
+    val liveStudioOverlay by vm.liveStudioOverlay.collectAsStateWithLifecycle()
+    val screenBroadcastState by vm.screenBroadcastState.collectAsStateWithLifecycle()
+    val screenLatestFrame by vm.screenLatestFrame.collectAsStateWithLifecycle()
+    val isSyncingPlaylist by vm.isSyncingPlaylist.collectAsStateWithLifecycle()
 
     // Deep link handling when opening from Android System Notification
     LaunchedEffect(incomingIntent, allSeries, allMovies, allPrograms, allLive, allApps) {
@@ -352,7 +357,7 @@ fun AbotalalRootApp(
                             onStopServer = vm::stopServer,
                             onRestartServer = vm::restartServer,
                             onOpenInBrowser = openLoungeInBrowser,
-                            onUpdateEndpoint = vm::updateServerEndpoint,
+                            onUpdateEndpoint = { ip, port, alias -> vm.updateServerEndpoint(ip, port, alias) },
                             onResetEndpoint = vm::resetCustomEndpoint,
                             onCopyUrl = { url -> vm.showToast("تم نسخ الرابط: $url") },
                             onOpenSeries = { seriesId -> navController.navigate(RouteSeriesDetailPreview(seriesId)) },
@@ -360,6 +365,7 @@ fun AbotalalRootApp(
                                 when (key) {
                                     "content" -> navController.navigate(RouteContentHub) { launchSingleTop = true }
                                     "live_tv" -> navController.navigate(RouteLiveTvManage)
+                                    "live_studio" -> navController.navigate(RouteLiveStudio)
                                     "tv_programs" -> {
                                         val tvCat = categories.firstOrNull { it.slug == "tv_programs" }
                                         if (tvCat != null) navController.navigate(RouteCategoryContent(tvCat.id))
@@ -422,7 +428,7 @@ fun AbotalalRootApp(
                             onStopServer = vm::stopServer,
                             onRestartServer = vm::restartServer,
                             onOpenInBrowser = openLoungeInBrowser,
-                            onUpdateEndpoint = vm::updateServerEndpoint,
+                            onUpdateEndpoint = { ip, port, alias -> vm.updateServerEndpoint(ip, port, alias) },
                             onResetEndpoint = vm::resetCustomEndpoint,
                             onSaveServerSettings = vm::saveServerSettings,
                             onSaveEpisodeDisplay = vm::saveEpisodeDisplayConfig,
@@ -491,6 +497,22 @@ fun AbotalalRootApp(
                             onPlayChannel = { ch ->
                                 navController.navigate(RouteVideoPlayer(ch.name, ch.streamUrl, false, ""))
                             },
+                            onOpenStudio = { navController.navigate(RouteLiveStudio) },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<RouteLiveStudio> {
+                        LiveBroadcastStudioScreen(
+                            overlayConfig = liveStudioOverlay,
+                            screenState = screenBroadcastState,
+                            latestScreenFrame = screenLatestFrame,
+                            serverStatus = serverStatus,
+                            resolveLocalFile = vm.storage::resolveFile,
+                            onImportMedia = vm::importFileViaSaf,
+                            onSaveOverlay = { cfg -> vm.saveLiveStudioOverlay(cfg, pushNow = true) },
+                            onSetPaused = vm::setScreenBroadcastPaused,
+                            onStopScreenBroadcast = vm::stopScreenBroadcast,
                             onBack = { navController.popBackStack() }
                         )
                     }
@@ -637,6 +659,8 @@ fun AbotalalRootApp(
                                 onPlayEpisode = { title, src, isLocal, sub ->
                                     navController.navigate(RouteVideoPlayer(title, src, isLocal, sub))
                                 },
+                                isSyncingPlaylist = isSyncingPlaylist,
+                                onSyncYoutubePlaylist = { url -> vm.syncSeriesYoutubePlaylist(s.id, url) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -815,6 +839,8 @@ fun AbotalalRootApp(
                             onSaveHeroSlide = vm::saveHeroSlide,
                             onDeleteHeroSlide = vm::deleteHeroSlide,
                             onSaveIconConfig = vm::saveIconConfig,
+                            fallbackImages = fallbackImages,
+                            onSaveFallbackImages = vm::saveFallbackImages,
                             onBack = { navController.popBackStack() }
                         )
                     }

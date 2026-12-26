@@ -488,10 +488,12 @@ fun LoungeHomeScreen(
             when (uiState.episodeDisplay.layoutMode) {
                 "VERTICAL" -> {
                     items(uiState.recentEpisodes.take(10), key = { "ep_v_${it.episode.id}" }) { rec ->
+                        val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
                         RecentEpisodeRowCard(
                             rec = rec,
                             baseUrl = uiState.baseUrl,
                             token = token,
+                            fallbackPath = epFb,
                             onClick = { onPlayRecentEpisode(rec) }
                         )
                     }
@@ -505,11 +507,13 @@ fun LoungeHomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(uiState.episodeDisplay.spacingPx.coerceIn(6, 20).dp)
                         ) {
                             rowItems.forEach { rec ->
+                                val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
                                 Box(modifier = Modifier.weight(1f)) {
                                     RecentEpisodePosterCard(
                                         rec = rec,
                                         baseUrl = uiState.baseUrl,
                                         token = token,
+                                        fallbackPath = epFb,
                                         cardWidth = null,
                                         cardSize = uiState.episodeDisplay.cardSize,
                                         onClick = { onPlayRecentEpisode(rec) }
@@ -534,10 +538,12 @@ fun LoungeHomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(uiState.episodeDisplay.spacingPx.coerceIn(6, 22).dp)
                         ) {
                             items(uiState.recentEpisodes.take(15), key = { "ep_h_${it.episode.id}" }) { rec ->
+                                val epFb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "EPISODES")
                                 RecentEpisodePosterCard(
                                     rec = rec,
                                     baseUrl = uiState.baseUrl,
                                     token = token,
+                                    fallbackPath = epFb,
                                     cardWidth = widthDp,
                                     cardSize = uiState.episodeDisplay.cardSize,
                                     onClick = { onPlayRecentEpisode(rec) }
@@ -559,11 +565,12 @@ fun LoungeHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(uiState.series.take(15), key = { "ser_${it.id}" }) { series ->
+                        val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "SERIES")
                         PosterTileCard(
                             title = series.title,
                             badge = if (series.isNew) "جديد" else "${series.seasonsCount} مواسم",
                             subtitle = series.genre,
-                            imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.posterPath.ifBlank { series.coverPath }, token),
+                            imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.posterPath.ifBlank { series.coverPath }.ifBlank { fb }, token),
                             onClick = { onOpenSeries(series) }
                         )
                     }
@@ -581,11 +588,12 @@ fun LoungeHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(uiState.movies.take(15), key = { "mov_${it.id}" }) { movie ->
+                        val fb = com.abotalaltv.viewer.ui.components.resolveFallbackImagePath(uiState.fallbackImages, "MOVIES")
                         PosterTileCard(
                             title = movie.title,
                             badge = movie.qualityLabel.ifBlank { "HD" },
                             subtitle = movie.genre,
-                            imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, movie.posterPath.ifBlank { movie.coverPath }, token),
+                            imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, movie.posterPath.ifBlank { movie.coverPath }.ifBlank { fb }, token),
                             onClick = { onPlayMovie(movie) }
                         )
                     }
@@ -662,12 +670,13 @@ private fun RecentEpisodePosterCard(
     rec: RecentEpisodeDto,
     baseUrl: String,
     token: String,
+    fallbackPath: String = "",
     cardWidth: androidx.compose.ui.unit.Dp?,
     cardSize: String,
     onClick: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val imgUrl = LoungeApiClient.buildAssetUrl(baseUrl, rec.episode.thumbnailPath.ifBlank { rec.seriesPosterPath }, token)
+    val imgUrl = LoungeApiClient.buildAssetUrl(baseUrl, rec.episode.thumbnailPath.ifBlank { rec.seriesPosterPath }.ifBlank { fallbackPath }, token)
     val heightDp = when (cardSize) {
         "SMALL" -> 110.dp
         "LARGE" -> 158.dp
@@ -723,10 +732,11 @@ private fun RecentEpisodeRowCard(
     rec: RecentEpisodeDto,
     baseUrl: String,
     token: String,
+    fallbackPath: String = "",
     onClick: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val imgUrl = LoungeApiClient.buildAssetUrl(baseUrl, rec.episode.thumbnailPath.ifBlank { rec.seriesPosterPath }, token)
+    val imgUrl = LoungeApiClient.buildAssetUrl(baseUrl, rec.episode.thumbnailPath.ifBlank { rec.seriesPosterPath }.ifBlank { fallbackPath }, token)
     ViewerGlassCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).clickable(onClick = onClick)
     ) {

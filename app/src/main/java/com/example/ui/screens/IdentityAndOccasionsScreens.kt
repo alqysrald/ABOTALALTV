@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.db.*
+import com.example.data.model.FallbackImagesConfig
 import com.example.data.model.HeroSliderConfig
 import com.example.data.model.LoungeIconConfig
 import com.example.data.model.LoungeIdentityConfig
@@ -59,6 +60,8 @@ fun IdentitySettingsScreen(
     onSaveHeroSlide: (HeroSlideEntity) -> Unit = {},
     onDeleteHeroSlide: (HeroSlideEntity) -> Unit = {},
     onSaveIconConfig: (LoungeIconConfig) -> Unit = {},
+    fallbackImages: FallbackImagesConfig = FallbackImagesConfig(),
+    onSaveFallbackImages: (FallbackImagesConfig) -> Unit = {},
     onBack: () -> Unit
 ) {
     var cfg by remember { mutableStateOf(identity) }
@@ -78,6 +81,13 @@ fun IdentitySettingsScreen(
     LaunchedEffect(iconConfig) {
         if (!icDirty) icCfg = iconConfig
     }
+
+    var fbCfg by remember { mutableStateOf(fallbackImages) }
+    var fbDirty by remember { mutableStateOf(false) }
+    LaunchedEffect(fallbackImages) {
+        if (!fbDirty) fbCfg = fallbackImages
+    }
+    var pendingFallbackSlot by remember { mutableStateOf<String?>(null) }
 
     var bannerTitle by remember { mutableStateOf("") }
     var showAddSlideDialog by remember { mutableStateOf(false) }
@@ -121,6 +131,27 @@ fun IdentitySettingsScreen(
             onImportMedia(uri, "posters") { m ->
                 onUpdateCategory(targetCat.copy(customIconPath = m.relativePath))
                 pendingIconCat = null
+            }
+        }
+    }
+    val fallbackImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val slot = pendingFallbackSlot
+        if (uri != null && slot != null) {
+            onImportMedia(uri, "posters") { m ->
+                fbCfg = when (slot) {
+                    "global" -> fbCfg.copy(globalFallbackPath = m.relativePath)
+                    "series" -> fbCfg.copy(defaultSeriesPosterPath = m.relativePath)
+                    "movie" -> fbCfg.copy(defaultMoviePosterPath = m.relativePath)
+                    "episode" -> fbCfg.copy(defaultEpisodeThumbPath = m.relativePath)
+                    "program" -> fbCfg.copy(defaultProgramPosterPath = m.relativePath)
+                    "live" -> fbCfg.copy(defaultLiveLogoPath = m.relativePath)
+                    "audio" -> fbCfg.copy(defaultAudioCoverPath = m.relativePath)
+                    "book" -> fbCfg.copy(defaultBookCoverPath = m.relativePath)
+                    "app" -> fbCfg.copy(defaultAppIconPath = m.relativePath)
+                    else -> fbCfg
+                }
+                fbDirty = true
+                pendingFallbackSlot = null
             }
         }
     }
@@ -452,6 +483,75 @@ fun IdentitySettingsScreen(
                             }
                         }
                     }
+                }
+
+                // 4b. Fallback / Placeholder Images Controller (الصور البديلة)
+                CinemaCard(modifier = Modifier.fillMaxWidth(), borderColor = RoyalGold.copy(alpha = 0.55f)) {
+                    Text("الصور البديلة الافتراضية للمحتوى", style = MaterialTheme.typography.titleMedium, color = RoyalGold)
+                    Text(
+                        "تظهر تلقائياً عند عدم وجود صورة غلاف أو بوستر في الاستراحة وتطبيق المشاهدين",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SoftSilver
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val slots = listOf(
+                        Triple("global", "الصورة البديلة العامة", fbCfg.globalFallbackPath),
+                        Triple("series", "بوستر المسلسلات الافتراضي", fbCfg.defaultSeriesPosterPath),
+                        Triple("movie", "بوستر الأفلام الافتراضي", fbCfg.defaultMoviePosterPath),
+                        Triple("episode", "صورة الحلقات الافتراضية", fbCfg.defaultEpisodeThumbPath),
+                        Triple("program", "بوستر البرامج الافتراضي", fbCfg.defaultProgramPosterPath),
+                        Triple("live", "شعار قنوات البث الافتراضي", fbCfg.defaultLiveLogoPath),
+                        Triple("audio", "غلاف الصوتيات/القرآن الافتراضي", fbCfg.defaultAudioCoverPath),
+                        Triple("book", "غلاف الكتب الافتراضي", fbCfg.defaultBookCoverPath),
+                        Triple("app", "أيقونة التطبيقات الافتراضية", fbCfg.defaultAppIconPath)
+                    )
+                    slots.forEach { (slotKey, label, path) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        ) {
+                            ContentPosterImage(
+                                relativePath = path,
+                                contentDescription = label,
+                                resolveLocalFile = resolveLocalFile,
+                                modifier = Modifier.size(38.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(label, color = CrispWhite, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = {
+                                pendingFallbackSlot = slotKey
+                                fallbackImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }) { Text(if (path.isBlank()) "اختيار" else "تغيير") }
+                            if (path.isNotBlank()) {
+                                IconButton(onClick = {
+                                    fbCfg = when (slotKey) {
+                                        "global" -> fbCfg.copy(globalFallbackPath = "")
+                                        "series" -> fbCfg.copy(defaultSeriesPosterPath = "")
+                                        "movie" -> fbCfg.copy(defaultMoviePosterPath = "")
+                                        "episode" -> fbCfg.copy(defaultEpisodeThumbPath = "")
+                                        "program" -> fbCfg.copy(defaultProgramPosterPath = "")
+                                        "live" -> fbCfg.copy(defaultLiveLogoPath = "")
+                                        "audio" -> fbCfg.copy(defaultAudioCoverPath = "")
+                                        "book" -> fbCfg.copy(defaultBookCoverPath = "")
+                                        "app" -> fbCfg.copy(defaultAppIconPath = "")
+                                        else -> fbCfg
+                                    }
+                                    fbDirty = true
+                                }) {
+                                    Icon(Icons.Default.Close, contentDescription = "مسح الصورة البديلة", tint = CinemaRedSoft)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            onSaveFallbackImages(fbCfg)
+                            fbDirty = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGold),
+                        modifier = Modifier.fillMaxWidth().testTag("save_fallback_images_btn")
+                    ) { Text("حفظ الصور البديلة وتطبيقها فوراً", color = DeepNavyVoid, fontWeight = FontWeight.Black) }
                 }
 
                 // 5. Promo Banners

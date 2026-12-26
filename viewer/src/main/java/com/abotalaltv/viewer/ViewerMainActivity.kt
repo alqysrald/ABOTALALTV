@@ -26,7 +26,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.abotalaltv.viewer.model.*
 import com.abotalaltv.viewer.notifications.ViewerNotificationHelper
 import com.abotalaltv.viewer.theme.*
+import com.abotalaltv.viewer.ui.components.LuxuryDownloadModal
 import com.abotalaltv.viewer.ui.components.ViewerLuxuryBackground
+import com.abotalaltv.viewer.ui.components.canShowViewerDownloadButton
 import com.abotalaltv.viewer.ui.components.viewerDarkFieldColors
 import com.abotalaltv.viewer.ui.screens.*
 import com.abotalaltv.viewer.viewmodel.ConnectionStage
@@ -190,6 +192,16 @@ private fun ViewerAppRoot(
         )
     }
 
+    val activeDownload = uiState.activeDownload
+    if (activeDownload != null) {
+        LuxuryDownloadModal(
+            state = activeDownload,
+            onCancel = { viewModel.cancelActiveDownload() },
+            onDismiss = { viewModel.dismissActiveDownload() },
+            onOpenAuth = { viewModel.openRedeemPromptFromDownload() }
+        )
+    }
+
     when (uiState.stage) {
         ConnectionStage.SPLASH_DISCOVERING -> {
             SplashDiscoveryScreen(
@@ -213,8 +225,28 @@ private fun ViewerAppRoot(
         ConnectionStage.CONNECTED_PORTAL -> {
             if (activePlayable != null) {
                 val curPlayable = activePlayable!!
+                val (showDl, _) = canShowViewerDownloadButton(
+                    uiState.downloadsGlobalEnabled,
+                    uiState.downloadsDefaultMode,
+                    curPlayable.downloadEnabled,
+                    curPlayable.downloadAccessType,
+                    curPlayable.downloadRelPath.isNotBlank() && !curPlayable.sourceType.equals("YOUTUBE", true)
+                )
                 ViewerPlayerScreen(
                     item = curPlayable,
+                    baseUrl = uiState.baseUrl,
+                    sessionToken = uiState.viewer?.sessionToken.orEmpty(),
+                    studioOverlay = uiState.studioOverlay,
+                    showDownloadButton = showDl,
+                    onDownloadClick = {
+                        viewModel.startLuxuryDownload(
+                            contentType = curPlayable.contentType,
+                            contentId = curPlayable.contentId,
+                            title = curPlayable.title,
+                            fallbackRelPath = curPlayable.downloadRelPath,
+                            suggestedExt = if (curPlayable.isAudio) "mp3" else "mp4"
+                        )
+                    },
                     onProgressReport = { pos, dur, delta, st ->
                         viewModel.reportWatchProgress(curPlayable, pos, dur, delta, st)
                     },
@@ -297,7 +329,10 @@ private fun ViewerAppRoot(
                                             streamUrl = com.abotalaltv.viewer.network.LoungeApiClient.buildStreamUrl(
                                                 uiState.baseUrl, "EPISODE", it.id, uiState.viewer?.sessionToken.orEmpty()
                                             ),
-                                            sourceType = it.sourceType
+                                            sourceType = it.sourceType,
+                                            downloadRelPath = it.videoPath,
+                                            downloadEnabled = it.downloadEnabled,
+                                            downloadAccessType = it.downloadAccessType
                                         )
                                     }
                                     viewModel.requestPlayContent(
@@ -310,7 +345,18 @@ private fun ViewerAppRoot(
                                         subtitlePath = ep.subtitlePath,
                                         categoryId = activeSeries.series.categoryId,
                                         subCategory = activeSeries.series.subCategory,
+                                        downloadEnabled = ep.downloadEnabled,
+                                        downloadAccessType = ep.downloadAccessType,
                                         nextEpisode = nextPlayable
+                                    )
+                                },
+                                onDownloadEpisode = { ep ->
+                                    viewModel.startLuxuryDownload(
+                                        contentType = "EPISODE",
+                                        contentId = ep.id,
+                                        title = "${activeSeries.series.title} - الحلقة ${ep.episodeNumber}",
+                                        fallbackRelPath = ep.videoPath,
+                                        suggestedExt = "mp4"
                                     )
                                 }
                             )
@@ -330,19 +376,22 @@ private fun ViewerAppRoot(
                                     viewModel.loadSeriesDetails(ser.id, ser.title, ser.subCategory)
                                 },
                                 onPlayMovie = { mov ->
-                                    viewModel.requestPlayContent(mov.title, "MOVIE", mov.id, mov.videoPath, mov.videoUrl, mov.sourceType, mov.subtitlePath, mov.categoryId, subCategory = mov.subCategory)
+                                    viewModel.requestPlayContent(mov.title, "MOVIE", mov.id, mov.videoPath, mov.videoUrl, mov.sourceType, mov.subtitlePath, mov.categoryId, subCategory = mov.subCategory, downloadEnabled = mov.downloadEnabled, downloadAccessType = mov.downloadAccessType)
                                 },
                                 onPlayProgram = { pr ->
-                                    viewModel.requestPlayContent(pr.title, "PROGRAM", pr.id, pr.videoPath, pr.videoUrl, pr.sourceType, categoryId = pr.categoryId)
+                                    viewModel.requestPlayContent(pr.title, "PROGRAM", pr.id, pr.videoPath, pr.videoUrl, pr.sourceType, categoryId = pr.categoryId, downloadEnabled = pr.downloadEnabled, downloadAccessType = pr.downloadAccessType)
                                 },
                                 onPlayChannel = { ch ->
                                     viewModel.requestPlayContent(ch.name, "CHANNEL", ch.id, "", ch.streamUrl, ch.sourceType, categoryId = ch.categoryId)
                                 },
                                 onPlayAudio = { au ->
-                                    viewModel.requestPlayContent(au.title, "AUDIO", au.id, au.audioPath, au.audioUrl, au.sourceType, categoryId = au.categoryId)
+                                    viewModel.requestPlayContent(au.title, "AUDIO", au.id, au.audioPath, au.audioUrl, au.sourceType, categoryId = au.categoryId, downloadEnabled = au.downloadEnabled, downloadAccessType = au.downloadAccessType)
                                 },
                                 onDownloadBook = { b -> viewModel.downloadBookFile(b) },
-                                onDownloadApp = { a -> viewModel.downloadAppFile(a) }
+                                onDownloadApp = { a -> viewModel.downloadAppFile(a) },
+                                onDownloadMovie = { m -> viewModel.startLuxuryDownload("MOVIE", m.id, m.title, m.videoPath, "mp4") },
+                                onDownloadProgram = { p -> viewModel.startLuxuryDownload("PROGRAM", p.id, p.title, p.videoPath, "mp4") },
+                                onDownloadAudio = { au -> viewModel.startLuxuryDownload("AUDIO", au.id, au.title, au.audioPath, "mp3") }
                             )
                         }
                         return

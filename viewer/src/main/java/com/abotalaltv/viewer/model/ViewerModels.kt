@@ -58,6 +58,61 @@ data class LoungeIconConfig(
 )
 
 @Serializable
+data class FallbackImagesConfig(
+    val globalFallbackPath: String = "",
+    val defaultSeriesPosterPath: String = "",
+    val defaultMoviePosterPath: String = "",
+    val defaultEpisodeThumbPath: String = "",
+    val defaultProgramPosterPath: String = "",
+    val defaultLiveLogoPath: String = "",
+    val defaultAudioCoverPath: String = "",
+    val defaultBookCoverPath: String = "",
+    val defaultAppIconPath: String = ""
+)
+
+@Serializable
+data class LiveStudioOverlayConfig(
+    val studioChannelId: Long = 0L,
+    val studioTitle: String = "بث استوديو ABOTALAL TV المباشر",
+    val studioDescription: String = "",
+    val activeSourceType: String = "SCREEN",
+    val activeSourceUrl: String = "",
+    val activeSourceLocalPath: String = "",
+    val isLiveOnAir: Boolean = false,
+    val screenQuality: Int = 72,
+    val screenFps: Int = 10,
+    val screenMaxWidth: Int = 960,
+    val showOverlaysOnStream: Boolean = true,
+    val tickerEnabled: Boolean = true,
+    val tickerBadgeText: String = "عاجل",
+    val tickerItems: List<String> = emptyList(),
+    val tickerBgColorHex: String = "#0A1B4D",
+    val tickerTextColorHex: String = "#FFFFFF",
+    val tickerAccentColorHex: String = "#DC2626",
+    val tickerSpeedPxPerSec: Int = 70,
+    val tickerDirection: String = "RTL",
+    val tickerPosition: String = "BOTTOM",
+    val tickerFontSizeSp: Int = 14,
+    val tickerFontWeight: String = "BOLD",
+    val logoEnabled: Boolean = true,
+    val logoPath: String = "",
+    val logoPosition: String = "TOP_RIGHT",
+    val logoSizeDp: Int = 56,
+    val logoOpacity: Float = 0.92f,
+    val logoCornerRadiusDp: Int = 12,
+    val logoAnimation: String = "PULSE",
+    val lowerThirdEnabled: Boolean = false,
+    val lowerThirdTitle: String = "",
+    val lowerThirdSubtitle: String = "",
+    val overlayMediaEnabled: Boolean = false,
+    val overlayMediaType: String = "NONE",
+    val overlayMediaPath: String = "",
+    val overlayMediaVolume: Float = 0.7f,
+    val overlayMediaPosition: String = "BOTTOM_LEFT",
+    val overlayMediaSizeDp: Int = 120
+)
+
+@Serializable
 data class ViewerSummaryDto(
     val id: Long = 0,
     val sessionToken: String = "",
@@ -114,7 +169,11 @@ data class SeriesDto(
     val accessType: String = "FREE",
     val subCategory: String = "",
     val translationType: String = "أصلي",
-    val isNew: Boolean = false
+    val isNew: Boolean = false,
+    val youtubePlaylistUrl: String = "",
+    val playlistAutoSyncEnabled: Boolean = false,
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT"
 )
 
 @Serializable
@@ -141,7 +200,10 @@ data class EpisodeDto(
     val accessType: String = "FREE",
     val viewCount: Long = 0,
     val sourceType: String = "LOCAL",
-    val videoUrl: String = ""
+    val videoUrl: String = "",
+    val youtubeVideoId: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT"
 )
 
 @Serializable
@@ -175,7 +237,9 @@ data class MovieDto(
     val translationType: String = "أصلي",
     val isNew: Boolean = false,
     val sourceType: String = "LOCAL",
-    val videoUrl: String = ""
+    val videoUrl: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT"
 )
 
 @Serializable
@@ -194,7 +258,9 @@ data class ProgramDto(
     val accessType: String = "FREE",
     val isNew: Boolean = false,
     val sourceType: String = "LOCAL",
-    val videoUrl: String = ""
+    val videoUrl: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT"
 )
 
 @Serializable
@@ -225,7 +291,9 @@ data class AudioFileDto(
     val durationSec: Long = 0,
     val accessType: String = "FREE",
     val sourceType: String = "LOCAL",
-    val audioUrl: String = ""
+    val audioUrl: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT"
 )
 
 @Serializable
@@ -243,7 +311,9 @@ data class BookDto(
     val fileFormat: String = "PDF",
     val fileSizeBytes: Long = 0,
     val accessType: String = "FREE",
-    val downloadCount: Long = 0
+    val downloadCount: Long = 0,
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT"
 )
 
 @Serializable
@@ -264,7 +334,9 @@ data class AndroidAppDto(
     val changelog: String = "",
     val hasUpdate: Boolean = false,
     val accessType: String = "FREE",
-    val downloadCount: Long = 0
+    val downloadCount: Long = 0,
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT"
 )
 
 @Serializable
@@ -351,6 +423,10 @@ data class BootstrapResponse(
     val sliderConfig: HeroSliderConfig = HeroSliderConfig(),
     val episodeDisplay: EpisodeDisplayConfig = EpisodeDisplayConfig(),
     val iconConfig: LoungeIconConfig = LoungeIconConfig(),
+    val fallbackImages: FallbackImagesConfig = FallbackImagesConfig(),
+    val studioOverlay: LiveStudioOverlayConfig = LiveStudioOverlayConfig(),
+    val downloadsGlobalEnabled: Boolean = true,
+    val downloadsDefaultMode: String = "FREE",
     val categories: List<CategoryDto> = emptyList(),
     val activeNotifications: List<NotificationDto> = emptyList()
 )
@@ -414,6 +490,36 @@ data class StreamCheckResponse(
     val allowed: Boolean = false,
     val reason: String = "",
     val requiresCode: Boolean = false
+)
+
+@Serializable
+data class DownloadCheckResponse(
+    val allowed: Boolean = false,
+    val reason: String = "",
+    val requiresCode: Boolean = false,
+    val accessMode: String = "FREE",
+    val fileName: String = "",
+    val fileSizeBytes: Long = 0L,
+    val qualityLabel: String = "",
+    val downloadUrl: String = ""
+)
+
+data class ActiveDownloadState(
+    val contentType: String = "",
+    val contentId: Long = 0L,
+    val title: String = "",
+    val fileName: String = "",
+    val progress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val statusText: String = "جاري التحضير...",
+    val accessMode: String = "FREE",
+    val isChecking: Boolean = true,
+    val isCompleted: Boolean = false,
+    val isError: Boolean = false,
+    val requiresCode: Boolean = false,
+    val savedPath: String = ""
 )
 
 @Serializable
@@ -490,5 +596,9 @@ data class PlayableItem(
     val subtitleUrl: String = "",
     val sourceType: String = "LOCAL",
     val isAudio: Boolean = false,
+    val downloadRelPath: String = "",
+    val downloadEnabled: Boolean = true,
+    val downloadAccessType: String = "INHERIT",
+    val showStudioOverlay: Boolean = false,
     val nextEpisode: PlayableItem? = null
 )

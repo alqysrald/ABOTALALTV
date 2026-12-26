@@ -35,7 +35,7 @@ fun FolderImportScreen(
     importStatus: String?,
     onScanSafTree: (Uri, String) -> Unit,
     onScanInternalFolder: (String, String) -> Unit,
-    onImportSelected: (Long, String, Long, Long, List<ScannedMediaCandidate>) -> Unit,
+    onImportSelected: (Long, String, Long, Long, List<ScannedMediaCandidate>, Boolean) -> Unit,
     onClearScanned: () -> Unit,
     categoryId: Long,
     onBack: () -> Unit
@@ -44,6 +44,7 @@ fun FolderImportScreen(
         onDispose { onClearScanned() }
     }
 
+    var autoExtractCovers by remember { mutableStateOf(true) }
     val editableItems = remember(scannedCandidates) {
         mutableStateListOf<ScannedMediaCandidate>().apply { addAll(scannedCandidates) }
     }
@@ -158,6 +159,25 @@ fun FolderImportScreen(
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
+                            if (sectionType.uppercase() in setOf("SERIES", "EPISODES", "MOVIES", "PROGRAMS")) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "تعيين لقطة من الفيديو كغلاف تلقائياً",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkDark,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = autoExtractCovers,
+                                        onCheckedChange = { autoExtractCovers = it }
+                                    )
+                                }
+                            }
                             Button(
                                 onClick = {
                                     onImportSelected(
@@ -165,7 +185,8 @@ fun FolderImportScreen(
                                         sectionType,
                                         targetSeriesId,
                                         targetSeasonId,
-                                        editableItems.filter { it.selected }
+                                        editableItems.filter { it.selected },
+                                        autoExtractCovers
                                     )
                                 },
                                 enabled = selectedCount > 0 && !isScanning,

@@ -44,6 +44,10 @@ data class ViewerUiState(
     val sliderConfig: HeroSliderConfig = HeroSliderConfig(),
     val episodeDisplay: EpisodeDisplayConfig = EpisodeDisplayConfig(),
     val iconConfig: LoungeIconConfig = LoungeIconConfig(),
+    val fallbackImages: FallbackImagesConfig = FallbackImagesConfig(),
+    val studioOverlay: LiveStudioOverlayConfig = LiveStudioOverlayConfig(),
+    val downloadsGlobalEnabled: Boolean = true,
+    val downloadsDefaultMode: String = "FREE",
     val heroSlides: List<HeroSlideDto> = emptyList(),
     val banners: List<PosterDto> = emptyList(),
     val categories: List<CategoryDto> = emptyList(),
@@ -68,6 +72,7 @@ data class ViewerUiState(
     val searchResults: SearchResponse? = null,
     val isSearchingContent: Boolean = false,
     val downloadProgressMap: Map<String, Float> = emptyMap(),
+    val activeDownload: ActiveDownloadState? = null,
     val toastMessage: String? = null,
     val pendingOpenPlayable: PlayableItem? = null,
     val redeemPromptNeeded: Boolean = false
@@ -85,6 +90,9 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     private var wsConnection: WebSocket? = null
     private var heartbeatJob: Job? = null
     private var pendingPollJob: Job? = null
+    private var activeDownloadJob: Job? = null
+    @Volatile
+    private var cancelDownloadFlag: Boolean = false
     private val postedSystemNotifIds = mutableSetOf<Long>()
 
     init {
@@ -96,6 +104,10 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     fun clearAuthMessages() { _uiState.value = _uiState.value.copy(authError = null, manualServerError = null) }
     fun dismissRedeemPrompt() { _uiState.value = _uiState.value.copy(redeemPromptNeeded = false) }
     fun consumePendingPlayable() { _uiState.value = _uiState.value.copy(pendingOpenPlayable = null) }
+    fun dismissActiveDownload() { _uiState.value = _uiState.value.copy(activeDownload = null) }
+    fun openRedeemPromptFromDownload() {
+        _uiState.value = _uiState.value.copy(activeDownload = null, redeemPromptNeeded = true)
+    }
 
     fun dismissBannerNotification(id: Long) {
         _uiState.value = _uiState.value.copy(
@@ -207,6 +219,10 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             sliderConfig = boot.sliderConfig,
             episodeDisplay = boot.episodeDisplay,
             iconConfig = boot.iconConfig,
+            fallbackImages = boot.fallbackImages,
+            studioOverlay = boot.studioOverlay,
+            downloadsGlobalEnabled = boot.downloadsGlobalEnabled,
+            downloadsDefaultMode = boot.downloadsDefaultMode,
             categories = boot.categories,
             notifications = sortedNotifs,
             activeBannerNotif = firstBanner
@@ -428,6 +444,8 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         categoryId: Long = 0L,
         categoryTitle: String = "",
         subCategory: String = "",
+        downloadEnabled: Boolean = true,
+        downloadAccessType: String = "INHERIT",
         nextEpisode: PlayableItem? = null
     ) {
         val base = _uiState.value.baseUrl
@@ -443,13 +461,22 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
             val effectiveUrl = when {
+                sourceType.equals("STUDIO_MJPEG", true) && remoteUrl.isNotBlank() ->
+                    if (remoteUrl.startsWith("http", true)) remoteUrl else "$base$remoteUrl"
                 sourceType.equals("YOUTUBE", true) && remoteUrl.isNotBlank() -> remoteUrl
-                localFilePath.isBlank() && remoteUrl.isNotBlank() -> remoteUrl
+                localFilePath.isBlank() && remoteUrl.isNotBlank() ->
+                    if (remoteUrl.startsWith("/", true)) "$base$remoteUrl" else remoteUrl
                 else -> LoungeApiClient.buildStreamUrl(base, contentType, contentId, tok)
             }
             val subUrl = if (subtitlePath.isNotBlank()) {
                 LoungeApiClient.buildAssetUrl(base, subtitlePath, tok) + "&vtt=1"
             } else ""
+            val isStudioChannel = contentType.equals("CHANNEL", true) || contentType.equals("LIVE", true)
+            val showOverlay = isStudioChannel && (
+                sourceType.equals("STUDIO_MJPEG", true) ||
+                    effectiveUrl.contains("/live/studio/screen.mjpg") ||
+                    _uiState.value.studioOverlay.studioChannelId == contentId
+                )
 
             trackBehavior(
                 eventType = "PLAY_START",
@@ -469,6 +496,10 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                     subtitleUrl = subUrl,
                     sourceType = sourceType,
                     isAudio = contentType == "AUDIO",
+                    downloadRelPath = localFilePath,
+                    downloadEnabled = downloadEnabled,
+                    downloadAccessType = downloadAccessType,
+                    showStudioOverlay = showOverlay,
                     nextEpisode = nextEpisode
                 )
             )
@@ -541,58 +572,165 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun downloadAppFile(appItem: AndroidAppDto) {
+    fun startLuxuryDownload(
+        contentType: String,
+        contentId: Long,
+        title: String,
+        fallbackRelPath: String,
+        suggestedExt: String = "mp4",
+        fallbackSizeBytes: Long = 0L
+    ) {
         val base = _uiState.value.baseUrl
         val tok = _uiState.value.viewer?.sessionToken.orEmpty()
-        if (base.isBlank() || tok.isBlank() || appItem.filePath.isBlank()) return
-        if (_uiState.value.viewer?.canDownloadApps == false) {
-            showToast("صلاحية تحميل التطبيقات موقوفة لحسابك من الإدارة")
-            return
-        }
-        val key = "APP_${appItem.id}"
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(downloadProgressMap = _uiState.value.downloadProgressMap + (key to 0.02f))
-            trackBehavior("DOWNLOAD_APP", categoryId = appItem.categoryId, contentType = "APP", contentId = appItem.id, contentTitle = appItem.name, subCategory = appItem.subCategory)
-            val safeName = "${appItem.name.replace(" ", "_")}_${appItem.versionName}.apk"
+        if (base.isBlank() || tok.isBlank()) return
+
+        cancelActiveDownload()
+        cancelDownloadFlag = false
+        activeDownloadJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                activeDownload = ActiveDownloadState(
+                    contentType = contentType,
+                    contentId = contentId,
+                    title = title,
+                    totalBytes = fallbackSizeBytes,
+                    statusText = "جاري التحقق من صلاحية التحميل...",
+                    isChecking = true
+                )
+            )
+            val check = api.checkDownloadAccess(base, tok, contentType, contentId)
+            if (!check.allowed) {
+                _uiState.value = _uiState.value.copy(
+                    activeDownload = ActiveDownloadState(
+                        contentType = contentType,
+                        contentId = contentId,
+                        title = title,
+                        accessMode = check.accessMode,
+                        statusText = check.reason.ifBlank { "التحميل غير مسموح لهذا المحتوى." },
+                        isChecking = false,
+                        isError = true,
+                        requiresCode = check.requiresCode
+                    )
+                )
+                return@launch
+            }
+
+            val safeName = check.fileName.ifBlank {
+                "${title.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_')}.$suggestedExt"
+            }
+            val expectedBytes = check.fileSizeBytes.takeIf { it > 0L } ?: fallbackSizeBytes
+            val fullUrl = when {
+                check.downloadUrl.isNotBlank() && check.downloadUrl.startsWith("http", true) -> check.downloadUrl
+                check.downloadUrl.isNotBlank() -> {
+                    val sep = if (check.downloadUrl.contains("?")) "&" else "?"
+                    val tokPart = if (check.downloadUrl.contains("token=")) "" else "${sep}token=${java.net.URLEncoder.encode(tok, "UTF-8")}"
+                    "$base${check.downloadUrl}$tokPart"
+                }
+                else -> {
+                    val encPath = java.net.URLEncoder.encode(fallbackRelPath, "UTF-8")
+                    val encTok = java.net.URLEncoder.encode(tok, "UTF-8")
+                    "$base/media/asset?path=$encPath&token=$encTok&download=1&type=$contentType&id=$contentId"
+                }
+            }
             val destDir = appCtx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(appCtx.filesDir, "downloads")
             val destFile = File(destDir, safeName)
-            api.downloadAssetWithProgress(base, appItem.filePath, tok, "APP", appItem.id, destFile) { p ->
-                _uiState.value = _uiState.value.copy(downloadProgressMap = _uiState.value.downloadProgressMap + (key to p))
-            }.onSuccess { saved ->
-                showToast("اكتمل تحميل ${appItem.name} (${saved.name})")
+            val key = "${contentType}_${contentId}"
+
+            _uiState.value = _uiState.value.copy(
+                downloadProgressMap = _uiState.value.downloadProgressMap + (key to 0.01f),
+                activeDownload = ActiveDownloadState(
+                    contentType = contentType,
+                    contentId = contentId,
+                    title = title,
+                    fileName = safeName,
+                    totalBytes = expectedBytes,
+                    accessMode = check.accessMode,
+                    statusText = "جاري التحميل المباشر بأقصى سرعة للشبكة المحلية...",
+                    isChecking = false
+                )
+            )
+            trackBehavior("DOWNLOAD_$contentType", contentType = contentType, contentId = contentId, contentTitle = title)
+
+            val res = api.downloadFileWithMetrics(
+                fullUrl = fullUrl,
+                destFile = destFile,
+                expectedTotalBytes = expectedBytes,
+                isCancelled = { cancelDownloadFlag },
+                onMetrics = { pct, downloaded, total, speed ->
+                    _uiState.value = _uiState.value.copy(
+                        downloadProgressMap = _uiState.value.downloadProgressMap + (key to pct),
+                        activeDownload = _uiState.value.activeDownload?.copy(
+                            progress = pct,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                            speedBytesPerSec = speed
+                        )
+                    )
+                }
+            )
+            res.onSuccess { saved ->
+                _uiState.value = _uiState.value.copy(
+                    downloadProgressMap = _uiState.value.downloadProgressMap + (key to 1f),
+                    activeDownload = _uiState.value.activeDownload?.copy(
+                        progress = 1f,
+                        statusText = "اكتمل التحميل بنجاح وتم حفظ الملف على الجهاز!",
+                        isCompleted = true,
+                        savedPath = saved.absolutePath,
+                        fileName = saved.name
+                    )
+                )
                 loadCatalogAndChat(base, tok)
             }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(downloadProgressMap = _uiState.value.downloadProgressMap - key)
-                showToast(err.localizedMessage ?: "تعذر تحميل التطبيق")
+                _uiState.value = _uiState.value.copy(
+                    downloadProgressMap = _uiState.value.downloadProgressMap - key,
+                    activeDownload = _uiState.value.activeDownload?.copy(
+                        statusText = err.localizedMessage ?: "تعذر إكمال التحميل",
+                        isError = true
+                    )
+                )
             }
         }
     }
 
+    fun cancelActiveDownload() {
+        cancelDownloadFlag = true
+        activeDownloadJob?.cancel()
+        activeDownloadJob = null
+        val cur = _uiState.value.activeDownload
+        if (cur != null && !cur.isCompleted) {
+            _uiState.value = _uiState.value.copy(activeDownload = null)
+        }
+    }
+
+    fun downloadAppFile(appItem: AndroidAppDto) {
+        if (appItem.filePath.isBlank()) return
+        if (_uiState.value.viewer?.canDownloadApps == false) {
+            showToast("صلاحية تحميل التطبيقات موقوفة لحسابك من الإدارة")
+            return
+        }
+        startLuxuryDownload(
+            contentType = "APP",
+            contentId = appItem.id,
+            title = appItem.name,
+            fallbackRelPath = appItem.filePath,
+            suggestedExt = "apk",
+            fallbackSizeBytes = appItem.fileSizeBytes
+        )
+    }
+
     fun downloadBookFile(book: BookDto) {
-        val base = _uiState.value.baseUrl
-        val tok = _uiState.value.viewer?.sessionToken.orEmpty()
-        if (base.isBlank() || tok.isBlank() || book.filePath.isBlank()) return
+        if (book.filePath.isBlank()) return
         if (_uiState.value.viewer?.canDownloadBooks == false) {
             showToast("صلاحية تحميل الكتب موقوفة لحسابك من الإدارة")
             return
         }
-        val key = "BOOK_${book.id}"
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(downloadProgressMap = _uiState.value.downloadProgressMap + (key to 0.02f))
-            trackBehavior("DOWNLOAD_BOOK", categoryId = book.categoryId, contentType = "BOOK", contentId = book.id, contentTitle = book.title)
-            val safeName = "${book.title.replace(" ", "_")}.${book.fileFormat.lowercase().ifBlank { "pdf" }}"
-            val destDir = appCtx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(appCtx.filesDir, "downloads")
-            val destFile = File(destDir, safeName)
-            api.downloadAssetWithProgress(base, book.filePath, tok, "BOOK", book.id, destFile) { p ->
-                _uiState.value = _uiState.value.copy(downloadProgressMap = _uiState.value.downloadProgressMap + (key to p))
-            }.onSuccess { saved ->
-                showToast("تم حفظ الكتاب محلياً: ${saved.name}")
-                loadCatalogAndChat(base, tok)
-            }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(downloadProgressMap = _uiState.value.downloadProgressMap - key)
-                showToast(err.localizedMessage ?: "تعذر تحميل الكتاب")
-            }
-        }
+        startLuxuryDownload(
+            contentType = "BOOK",
+            contentId = book.id,
+            title = book.title,
+            fallbackRelPath = book.filePath,
+            suggestedExt = book.fileFormat.lowercase().ifBlank { "pdf" },
+            fallbackSizeBytes = book.fileSizeBytes
+        )
     }
 
     fun trackBehavior(
@@ -699,6 +837,8 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                             val slides = obj["heroSlides"]?.jsonPrimitive?.content?.let { json.decodeFromString<List<HeroSlideDto>>(it) } ?: _uiState.value.heroSlides
                             val epDisp = obj["episodeDisplay"]?.jsonPrimitive?.content?.let { json.decodeFromString<EpisodeDisplayConfig>(it) } ?: _uiState.value.episodeDisplay
                             val icCfg = obj["iconConfig"]?.jsonPrimitive?.content?.let { json.decodeFromString<LoungeIconConfig>(it) } ?: _uiState.value.iconConfig
+                            val fbCfg = obj["fallbackImages"]?.jsonPrimitive?.content?.let { json.decodeFromString<FallbackImagesConfig>(it) } ?: _uiState.value.fallbackImages
+                            val stCfg = obj["studioOverlay"]?.jsonPrimitive?.content?.let { json.decodeFromString<LiveStudioOverlayConfig>(it) } ?: _uiState.value.studioOverlay
                             _uiState.value = _uiState.value.copy(
                                 identity = idCfg,
                                 loungeName = idCfg.loungeName,
@@ -706,9 +846,15 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                                 sliderConfig = sCfg,
                                 heroSlides = slides,
                                 episodeDisplay = epDisp,
-                                iconConfig = icCfg
+                                iconConfig = icCfg,
+                                fallbackImages = fbCfg,
+                                studioOverlay = stCfg
                             )
                         }
+                    }
+                    "studio_overlay_updated" -> {
+                        val stCfg = runCatching { json.decodeFromString<LiveStudioOverlayConfig>(env.payloadJson) }.getOrNull() ?: return@openWebSocket
+                        _uiState.value = _uiState.value.copy(studioOverlay = stCfg)
                     }
                     "force_disconnect" -> {
                         _uiState.value = _uiState.value.copy(

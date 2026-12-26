@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.app.Activity
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -38,12 +39,49 @@ class StreamingForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 serviceScope.launch {
+                    app.screenBroadcastManager.stopCapture()
                     app.streamingServer.stop()
                     releaseLocks()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
                 return START_NOT_STICKY
+            }
+            ACTION_START_PROJECTION -> {
+                promoteForeground("جاري بث شاشة الاستوديو المباشر...", includeMediaProjection = true)
+                val resultCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Activity.RESULT_CANCELED)
+                val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
+                }
+                val fps = intent.getIntExtra(EXTRA_PROJECTION_FPS, 10)
+                val quality = intent.getIntExtra(EXTRA_PROJECTION_QUALITY, 72)
+                val maxWidth = intent.getIntExtra(EXTRA_PROJECTION_MAX_WIDTH, 960)
+                if (data != null) {
+                    serviceScope.launch {
+                        acquireLocksIfEnabled(app)
+                        if (!app.streamingServer.status.value.isRunning) {
+                            app.streamingServer.start()
+                        }
+                        app.screenBroadcastManager.startCapture(
+                            resultCode = resultCode,
+                            resultData = data,
+                            fps = fps,
+                            quality = quality,
+                            maxWidth = maxWidth
+                        )
+                    }
+                }
+            }
+            ACTION_STOP_PROJECTION -> {
+                app.screenBroadcastManager.stopCapture()
+                promoteForeground(
+                    if (app.streamingServer.status.value.isRunning) "الخادم نشط: ${app.streamingServer.status.value.loungeUrl}"
+                    else "تم إيقاف بث الشاشة",
+                    includeMediaProjection = false
+                )
             }
             ACTION_RESTART -> {
                 promoteForeground("جاري إعادة تشغيل خادم البث...")
@@ -81,10 +119,15 @@ class StreamingForegroundService : Service() {
         return START_STICKY
     }
 
-    private fun promoteForeground(initialText: String) {
+    private fun promoteForeground(initialText: String, includeMediaProjection: Boolean = false) {
         val notif = buildNotification(initialText, true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            val type = if (includeMediaProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            }
+            startForeground(NOTIFICATION_ID, notif, type)
         } else {
             startForeground(NOTIFICATION_ID, notif)
         }
@@ -184,7 +227,14 @@ class StreamingForegroundService : Service() {
         const val ACTION_START = "com.abotalaltv.ACTION_START_SERVER"
         const val ACTION_STOP = "com.abotalaltv.ACTION_STOP_SERVER"
         const val ACTION_RESTART = "com.abotalaltv.ACTION_RESTART_SERVER"
+        const val ACTION_START_PROJECTION = "com.abotalaltv.ACTION_START_PROJECTION"
+        const val ACTION_STOP_PROJECTION = "com.abotalaltv.ACTION_STOP_PROJECTION"
         const val EXTRA_PORT = "extra_port"
+        const val EXTRA_PROJECTION_RESULT_CODE = "extra_projection_result_code"
+        const val EXTRA_PROJECTION_DATA = "extra_projection_data"
+        const val EXTRA_PROJECTION_FPS = "extra_projection_fps"
+        const val EXTRA_PROJECTION_QUALITY = "extra_projection_quality"
+        const val EXTRA_PROJECTION_MAX_WIDTH = "extra_projection_max_width"
 
         fun startServer(context: Context, port: Int? = null) {
             val intent = Intent(context, StreamingForegroundService::class.java).apply {
@@ -196,6 +246,36 @@ class StreamingForegroundService : Service() {
             } else {
                 context.startService(intent)
             }
+        }
+
+        fun startScreenProjection(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            fps: Int = 10,
+            quality: Int = 72,
+            maxWidth: Int = 960
+        ) {
+            val intent = Intent(context, StreamingForegroundService::class.java).apply {
+                action = ACTION_START_PROJECTION
+                putExtra(EXTRA_PROJECTION_RESULT_CODE, resultCode)
+                putExtra(EXTRA_PROJECTION_DATA, data)
+                putExtra(EXTRA_PROJECTION_FPS, fps)
+                putExtra(EXTRA_PROJECTION_QUALITY, quality)
+                putExtra(EXTRA_PROJECTION_MAX_WIDTH, maxWidth)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun stopScreenProjection(context: Context) {
+            val intent = Intent(context, StreamingForegroundService::class.java).apply {
+                action = ACTION_STOP_PROJECTION
+            }
+            context.startService(intent)
         }
 
         fun stopServer(context: Context) {

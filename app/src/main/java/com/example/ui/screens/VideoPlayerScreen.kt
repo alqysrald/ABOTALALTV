@@ -572,41 +572,81 @@ private fun YoutubeEmbeddedPlayerView(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val embedUrl = remember(videoId, originalUrl) {
-        if (!videoId.isNullOrBlank()) {
-            "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0&playsinline=1"
-        } else originalUrl
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var webError by remember { mutableStateOf<String?>(null) }
+    var customFullscreenView by remember { mutableStateOf<android.view.View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    val cleanId = remember(videoId, originalUrl) {
+        videoId?.takeIf { it.isNotBlank() }
+            ?: com.example.media.YouTubePlaylistFetcher.extractVideoId(originalUrl)
+    }
+
+    val iframeHtml = remember(cleanId, reloadKey) {
+        if (!cleanId.isNullOrBlank()) {
+            """
+            <!DOCTYPE html>
+            <html lang="ar">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+              <meta name="referrer" content="strict-origin-when-cross-origin" />
+              <style>
+                html, body { margin:0; padding:0; width:100%; height:100%; background:#000; overflow:hidden; }
+                iframe { position:absolute; top:0; left:0; width:100%; height:100%; border:0; }
+              </style>
+            </head>
+            <body>
+              <iframe
+                id="ytplayer"
+                src="https://www.youtube.com/embed/$cleanId?autoplay=1&rel=0&playsinline=1&enablejsapi=1&modestbranding=1&origin=https://www.youtube.com"
+                title="ABOTALAL TV YouTube Player"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allowfullscreen>
+              </iframe>
+            </body>
+            </html>
+            """.trimIndent()
+        } else ""
+    }
+
+    val openExternalYoutube = {
+        val target = if (!cleanId.isNullOrBlank()) "https://www.youtube.com/watch?v=$cleanId" else originalUrl
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(DeepNavyVoid)
+            .background(Color.Black)
             .navigationBarsPadding()
     ) {
-        if (!isFullscreen) {
+        if (!isFullscreen && customFullscreenView == null) {
             AbotalalWaveHeader(
                 title = title,
-                subtitle = "مشغل YouTube المدمج عالي الجودة",
+                subtitle = "مشغل YouTube المدمج فائق الوضوح",
                 onBack = onBack,
                 actions = {
+                    IconButton(onClick = { webError = null; reloadKey++ }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "إعادة تحميل الفيديو", tint = CrispWhite)
+                    }
                     IconButton(onClick = onToggleFullscreen) {
                         Icon(Icons.Default.Fullscreen, contentDescription = "ملء الشاشة", tint = CrispWhite)
                     }
-                    IconButton(onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(originalUrl)))
-                        }
-                    }) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = "فتح خارجياً", tint = RoyalGoldBright)
+                    IconButton(onClick = { openExternalYoutube() }) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = "فتح في YouTube", tint = RoyalGoldBright)
                     }
                 }
             )
-        } else {
+        } else if (customFullscreenView == null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.Black)
+                    .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -614,29 +654,120 @@ private fun YoutubeEmbeddedPlayerView(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = CrispWhite)
                 }
-                Text(title, color = CrispWhite, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(title, color = CrispWhite, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
+                IconButton(onClick = { webError = null; reloadKey++ }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "إعادة التحميل", tint = RoyalGoldBright)
+                }
                 IconButton(onClick = onToggleFullscreen) {
                     Icon(Icons.Default.FullscreenExit, contentDescription = "خروج من ملء الشاشة", tint = CrispWhite)
                 }
             }
         }
 
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    webChromeClient = WebChromeClient()
-                    webViewClient = WebViewClient()
-                    loadUrl(embedUrl)
+        Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
+            if (customFullscreenView != null) {
+                AndroidView(
+                    factory = { customFullscreenView!! },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                key(reloadKey, cleanId) {
+                    AndroidView(
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                setBackgroundColor(android.graphics.Color.BLACK)
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.databaseEnabled = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.setSupportMultipleWindows(false)
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onShowCustomView(view: android.view.View?, callback: CustomViewCallback?) {
+                                        customFullscreenView = view
+                                        customViewCallback = callback
+                                    }
+
+                                    override fun onHideCustomView() {
+                                        customViewCallback?.onCustomViewHidden()
+                                        customFullscreenView = null
+                                        customViewCallback = null
+                                    }
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: android.webkit.WebResourceRequest?,
+                                        error: android.webkit.WebResourceError?
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            webError = "تعذر تحميل مشغل YouTube (${error?.description ?: "تحقق من اتصال الإنترنت"})"
+                                        }
+                                    }
+                                }
+                                if (iframeHtml.isNotBlank()) {
+                                    loadDataWithBaseURL(
+                                        "https://www.youtube.com",
+                                        iframeHtml,
+                                        "text/html",
+                                        "UTF-8",
+                                        "https://www.youtube.com"
+                                    )
+                                } else {
+                                    loadUrl(
+                                        originalUrl,
+                                        mapOf("Referer" to "https://www.youtube.com/")
+                                    )
+                                }
+                            }
+                        },
+                        onRelease = { wv ->
+                            runCatching {
+                                wv.stopLoading()
+                                wv.loadUrl("about:blank")
+                                wv.destroy()
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        )
+            }
+
+            if (webError != null) {
+                Surface(
+                    color = DeepNavyCard.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, CinemaRed),
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.WifiOff, contentDescription = null, tint = CinemaRed, modifier = Modifier.size(36.dp))
+                        Text(webError!!, color = CrispWhite, style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { webError = null; reloadKey++ },
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
+                            ) { Text("إعادة المحاولة") }
+                            Button(
+                                onClick = { openExternalYoutube() },
+                                colors = ButtonDefaults.buttonColors(containerColor = CinemaRed)
+                            ) { Text("فتح في YouTube") }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

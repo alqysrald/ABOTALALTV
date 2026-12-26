@@ -753,6 +753,7 @@ fun LiveTvManageScreen(
     onToggleChannel: (LiveChannelEntity) -> Unit,
     onDeleteChannel: (LiveChannelEntity) -> Unit,
     onPlayChannel: (LiveChannelEntity) -> Unit,
+    onOpenStudio: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val defaultCatId = liveCategories.firstOrNull { it.sectionType == "LIVE" }?.id ?: 0L
@@ -768,15 +769,27 @@ fun LiveTvManageScreen(
                 subtitle = "${liveChannels.size} قناة (HLS / DASH / RTSP / MP4 / YouTube Live)",
                 onBack = onBack,
                 actions = {
-                    if (defaultCatId > 0L) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(
-                            onClick = { onAddChannel(defaultCatId) },
-                            colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
-                            shape = RoundedCornerShape(999.dp)
+                            onClick = onOpenStudio,
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalGold),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.testTag("open_live_studio_btn")
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.ScreenShare, contentDescription = null, tint = DeepNavyVoid, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("إضافة قناة")
+                            Text("استوديو", color = DeepNavyVoid, fontWeight = FontWeight.Black)
+                        }
+                        if (defaultCatId > 0L) {
+                            Button(
+                                onClick = { onAddChannel(defaultCatId) },
+                                colors = ButtonDefaults.buttonColors(containerColor = CinemaRed),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("قناة")
+                            }
                         }
                     }
                 }

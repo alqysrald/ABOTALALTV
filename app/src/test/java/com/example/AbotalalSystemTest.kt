@@ -437,5 +437,161 @@ class AbotalalSystemTest {
 
         server.stop()
     }
-}
 
+    @Test
+    fun `youtube playlist fetcher extracts ids and parses rss and html`() {
+        val fetcher = com.example.media.YouTubePlaylistFetcher
+        assertEquals(
+            "PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
+            fetcher.extractPlaylistId("https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf")
+        )
+        assertEquals(
+            "PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
+            fetcher.extractPlaylistId("https://www.youtube.com/watch?v=abcDEF12345&list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf")
+        )
+        assertEquals(
+            "PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
+            fetcher.extractPlaylistId("PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf")
+        )
+        assertNull(fetcher.extractPlaylistId("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals("dQw4w9WgXcQ", fetcher.extractVideoId("https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals("dQw4w9WgXcQ", fetcher.extractVideoId("https://www.youtube.com/shorts/dQw4w9WgXcQ"))
+
+        val sampleRss = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+              <title>مسلسل تجريبي</title>
+              <entry>
+                <yt:videoId>vid12345678</yt:videoId>
+                <title>الحلقة الأولى</title>
+                <media:group>
+                  <media:description>وصف الحلقة</media:description>
+                  <media:thumbnail url="https://i.ytimg.com/vi/vid12345678/hqdefault.jpg"/>
+                </media:group>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val (rssTitle, rssVideos) = fetcher.parseRssXml(sampleRss)
+        assertEquals("مسلسل تجريبي", rssTitle)
+        assertEquals(1, rssVideos.size)
+        assertEquals("vid12345678", rssVideos.first().videoId)
+        assertEquals("الحلقة الأولى", rssVideos.first().title)
+
+        val sampleHtml = """
+            <html><script>var ytInitialData = {"metadata":{"playlistMetadataRenderer":{"title":"قائمة HTML"}},"contents":[{"playlistVideoRenderer":{"videoId":"htm12345678","title":{"runs":[{"text":"الحلقة من HTML"}]},"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/htm12345678/hqdefault.jpg"}]}}}]};</script></html>
+        """.trimIndent()
+        val (htmlTitle, htmlVideos) = fetcher.parsePlaylistHtml(sampleHtml)
+        assertEquals("قائمة HTML", htmlTitle)
+        assertEquals(1, htmlVideos.size)
+        assertEquals("htm12345678", htmlVideos.first().videoId)
+        assertEquals("الحلقة من HTML", htmlVideos.first().title)
+    }
+
+    @Test
+    fun `buildLoungeUrl handles port inclusion, port 80, and custom alias`() {
+        assertEquals("http://192.168.43.1:8080", server.buildLoungeUrl("192.168.43.1", 8080, "", includePort = true))
+        assertEquals("http://192.168.43.1", server.buildLoungeUrl("192.168.43.1", 8080, "", includePort = false))
+        assertEquals("http://192.168.43.1", server.buildLoungeUrl("192.168.43.1", 80, "", includePort = true))
+        assertEquals("http://tv.local:8080", server.buildLoungeUrl("192.168.43.1", 8080, "tv.local", includePort = true))
+        assertEquals("http://tv.local", server.buildLoungeUrl("192.168.43.1", 8080, "tv.local", includePort = false))
+        assertEquals("https://lounge.example.com", server.buildLoungeUrl("192.168.43.1", 8080, "https://lounge.example.com", includePort = true))
+    }
+
+    @Test
+    fun `fallback images, live studio overlay, and download check endpoint work properly`(): Unit = runBlocking {
+        repo.ensureInitialized()
+        val fallbacks = com.example.data.model.FallbackImagesConfig(
+            globalFallbackPath = "posters/global_fallback.png",
+            defaultMoviePosterPath = "posters/movie_fallback.png"
+        )
+        repo.saveFallbackImages(fallbacks)
+        assertEquals(fallbacks, repo.getFallbackImagesSnapshot())
+
+        val overlay = com.example.data.model.LiveStudioOverlayConfig(
+            studioTitle = "بث مباشر خاص",
+            isLiveOnAir = true,
+            tickerEnabled = true,
+            tickerBadgeText = "مباشر",
+            tickerItems = listOf("خبر تجريبي أول"),
+            logoAnimation = "FLOAT"
+        )
+        repo.saveLiveStudioOverlay(overlay)
+        assertEquals(overlay, repo.getLiveStudioOverlaySnapshot())
+
+        val movieCat = repo.getCategoriesSnapshot().first { it.slug == "movies" }
+        val videoFile = File(storage.mediaRoot, "videos/dl_test.mp4")
+        videoFile.parentFile?.mkdirs()
+        videoFile.writeBytes("DOWNLOAD_PAYLOAD_DATA".toByteArray())
+
+        val freeMovieId = repo.saveMovie(
+            MovieEntity(
+                categoryId = movieCat.id,
+                title = "فيلم مجاني",
+                videoPath = "videos/dl_test.mp4",
+                downloadEnabled = true,
+                downloadAccessType = "FREE",
+                fileSizeBytes = videoFile.length()
+            )
+        )
+        val paidMovieId = repo.saveMovie(
+            MovieEntity(
+                categoryId = movieCat.id,
+                title = "فيلم مدفوع",
+                videoPath = "videos/dl_test.mp4",
+                downloadEnabled = true,
+                downloadAccessType = "PAID",
+                fileSizeBytes = videoFile.length()
+            )
+        )
+        val disabledMovieId = repo.saveMovie(
+            MovieEntity(
+                categoryId = movieCat.id,
+                title = "فيلم بدون تحميل",
+                videoPath = "videos/dl_test.mp4",
+                downloadEnabled = false,
+                downloadAccessType = "FREE",
+                fileSizeBytes = videoFile.length()
+            )
+        )
+
+        val viewerId = repo.upsertViewer(
+            ViewerEntity(sessionToken = "dl-free-tok", displayName = "زائر مجاني", subscriptionType = "FREE")
+        )
+        assertTrue(viewerId > 0)
+
+        val port = ServerSocket(0).use { it.localPort }
+        assertTrue(server.start(port).isSuccess)
+        val client = OkHttpClient()
+        val base = "http://127.0.0.1:$port"
+
+        // Bootstrap includes new settings fields
+        client.newCall(Request.Builder().url("$base/api/v1/bootstrap?token=dl-free-tok").build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            val body = resp.body?.string().orEmpty()
+            assertTrue(body.contains("fallbackImages"))
+            assertTrue(body.contains("studioOverlay"))
+            assertTrue(body.contains("downloadsGlobalEnabled"))
+            assertTrue(body.contains("downloadsDefaultMode"))
+        }
+
+        // FREE download allowed
+        client.newCall(Request.Builder().url("$base/api/v1/download/check/MOVIE/$freeMovieId?token=dl-free-tok").build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertTrue(resp.body?.string().orEmpty().contains("\"allowed\":true"))
+        }
+        // PAID download blocked for FREE viewer
+        client.newCall(Request.Builder().url("$base/api/v1/download/check/MOVIE/$paidMovieId?token=dl-free-tok").build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            val body = resp.body?.string().orEmpty()
+            assertTrue(body.contains("\"allowed\":false"))
+            assertTrue(body.contains("\"requiresCode\":true"))
+        }
+        // Disabled download blocked with 403
+        client.newCall(Request.Builder().url("$base/api/v1/download/check/MOVIE/$disabledMovieId?token=dl-free-tok").build()).execute().use { resp ->
+            assertEquals(403, resp.code)
+            assertTrue(resp.body?.string().orEmpty().contains("\"allowed\":false"))
+        }
+
+        server.stop()
+    }
+}

@@ -102,7 +102,10 @@ fun CategoryBrowseScreen(
     onPlayChannel: (LiveChannelDto) -> Unit,
     onPlayAudio: (AudioFileDto) -> Unit,
     onDownloadBook: (BookDto) -> Unit,
-    onDownloadApp: (AndroidAppDto) -> Unit
+    onDownloadApp: (AndroidAppDto) -> Unit,
+    onDownloadMovie: (MovieDto) -> Unit = {},
+    onDownloadProgram: (ProgramDto) -> Unit = {},
+    onDownloadAudio: (AudioFileDto) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
@@ -135,11 +138,12 @@ fun CategoryBrowseScreen(
                         item { ViewerEmptyCard(Icons.Default.LiveTv, "لا توجد مسلسلات", "لم تتم إضافة مسلسلات لهذا القسم بعد") }
                     } else {
                         items(filtered, key = { it.id }) { ser ->
+                            val fb = resolveFallbackImagePath(uiState.fallbackImages, "SERIES")
                             MediaSummaryRowCard(
                                 title = ser.title,
                                 subtitle = "${ser.genre} • ${ser.seasonsCount} مواسم • ${ser.translationType}",
                                 badge = if (ser.isNew) "جديد" else "★ ${ser.rating}",
-                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, ser.posterPath.ifBlank { ser.coverPath }, token),
+                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, ser.posterPath.ifBlank { ser.coverPath }.ifBlank { fb }, token),
                                 onClick = { onOpenSeries(ser) }
                             )
                         }
@@ -163,11 +167,19 @@ fun CategoryBrowseScreen(
                         item { ViewerEmptyCard(Icons.Default.Movie, "لا توجد أفلام", "لا توجد أفلام متاحة حالياً") }
                     } else {
                         items(filtered, key = { it.id }) { mov ->
+                            val fb = resolveFallbackImagePath(uiState.fallbackImages, "MOVIES")
+                            val (showDl, isPaidDl) = canShowViewerDownloadButton(
+                                uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
+                                mov.downloadEnabled, mov.downloadAccessType, mov.videoPath.isNotBlank()
+                            )
                             MediaSummaryRowCard(
                                 title = mov.title,
                                 subtitle = "${mov.genre} • ${mov.releaseYear} • ${mov.qualityLabel}",
                                 badge = if (mov.accessType == "PAID") "VIP" else "مشاهدة",
-                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, mov.posterPath.ifBlank { mov.coverPath }, token),
+                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, mov.posterPath.ifBlank { mov.coverPath }.ifBlank { fb }, token),
+                                showDownload = showDl,
+                                isPaidDownload = isPaidDl,
+                                onDownload = { onDownloadMovie(mov) },
                                 onClick = { onPlayMovie(mov) }
                             )
                         }
@@ -181,11 +193,19 @@ fun CategoryBrowseScreen(
                         item { ViewerEmptyCard(Icons.Default.Tv, "لا توجد برامج", "لا توجد عناصر مضافة في هذا القسم") }
                     } else {
                         items(filtered, key = { it.id }) { pr ->
+                            val fb = resolveFallbackImagePath(uiState.fallbackImages, "PROGRAMS")
+                            val (showDl, isPaidDl) = canShowViewerDownloadButton(
+                                uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
+                                pr.downloadEnabled, pr.downloadAccessType, pr.videoPath.isNotBlank()
+                            )
                             MediaSummaryRowCard(
                                 title = pr.title,
                                 subtitle = "${pr.hostOrParticipants} • ${pr.qualityLabel}",
                                 badge = "تشغيل",
-                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, pr.posterPath, token),
+                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, pr.posterPath.ifBlank { fb }, token),
+                                showDownload = showDl,
+                                isPaidDownload = isPaidDl,
+                                onDownload = { onDownloadProgram(pr) },
                                 onClick = { onPlayProgram(pr) }
                             )
                         }
@@ -201,11 +221,12 @@ fun CategoryBrowseScreen(
                         item { ViewerEmptyCard(Icons.Default.Podcasts, "لا توجد قنوات بث مباشر", "القنوات قيد التجهيز من الإدارة") }
                     } else {
                         items(filtered, key = { it.id }) { ch ->
+                            val fb = resolveFallbackImagePath(uiState.fallbackImages, "LIVE")
                             MediaSummaryRowCard(
                                 title = ch.name,
                                 subtitle = "${ch.categoryGroup} • ${ch.qualityLabel}",
                                 badge = "مباشر LIVE",
-                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, ch.logoPath, token),
+                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, ch.logoPath.ifBlank { fb }, token),
                                 onClick = { onPlayChannel(ch) }
                             )
                         }
@@ -219,11 +240,19 @@ fun CategoryBrowseScreen(
                         item { ViewerEmptyCard(Icons.Default.Headphones, "لا توجد صوتيات", "المكتبة الصوتية فارغة حالياً") }
                     } else {
                         items(filtered, key = { it.id }) { au ->
+                            val fb = resolveFallbackImagePath(uiState.fallbackImages, "AUDIO")
+                            val (showDl, isPaidDl) = canShowViewerDownloadButton(
+                                uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
+                                au.downloadEnabled, au.downloadAccessType, au.audioPath.isNotBlank()
+                            )
                             MediaSummaryRowCard(
                                 title = au.title,
                                 subtitle = "${au.artistOrReciter} • ${au.albumOrSurah}",
                                 badge = "استماع",
-                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, au.coverPath, token),
+                                imageUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, au.coverPath.ifBlank { fb }, token),
+                                showDownload = showDl,
+                                isPaidDownload = isPaidDl,
+                                onDownload = { onDownloadAudio(au) },
                                 onClick = { onPlayAudio(au) }
                             )
                         }
@@ -240,7 +269,12 @@ fun CategoryBrowseScreen(
                             val prog = uiState.downloadProgressMap["BOOK_${book.id}"]
                             ViewerGlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    val coverUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, book.coverPath, token)
+                                    val fb = resolveFallbackImagePath(uiState.fallbackImages, "BOOKS")
+                                    val coverUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, book.coverPath.ifBlank { fb }, token)
+                                    val (showDl, isPaidDl) = canShowViewerDownloadButton(
+                                        uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
+                                        book.downloadEnabled, book.downloadAccessType, book.filePath.isNotBlank()
+                                    )
                                     Box(modifier = Modifier.size(64.dp, 86.dp).clip(RoundedCornerShape(10.dp)).background(DeepNavyElevated)) {
                                         if (coverUrl.isNotBlank()) {
                                             AsyncImage(model = ImageRequest.Builder(ctx).data(coverUrl).crossfade(true).build(), contentDescription = book.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -251,12 +285,14 @@ fun CategoryBrowseScreen(
                                         Text("${book.author} • ${book.fileFormat} • ${formatBytesSize(book.fileSizeBytes)}", style = MaterialTheme.typography.labelSmall, color = SoftSilver)
                                         Text("التحميلات: ${book.downloadCount}", style = MaterialTheme.typography.labelSmall, color = RoyalGoldBright)
                                     }
-                                    Button(
-                                        onClick = { onDownloadBook(book) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalBlueBright),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.Download, contentDescription = "تحميل", modifier = Modifier.size(18.dp))
+                                    if (showDl) {
+                                        Button(
+                                            onClick = { onDownloadBook(book) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (isPaidDl) CinemaRed else RoyalBlueBright),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Default.Download, contentDescription = "تحميل", modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
                                 if (prog != null && prog < 1f) {
@@ -282,10 +318,16 @@ fun CategoryBrowseScreen(
                         item { ViewerEmptyCard(Icons.Default.Android, "لا توجد تطبيقات", "متجر تطبيقات الاستراحة فارغ في هذا التصنيف") }
                     } else {
                         items(filtered, key = { it.id }) { appItem ->
+                            val (showDl, _) = canShowViewerDownloadButton(
+                                uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
+                                appItem.downloadEnabled, appItem.downloadAccessType, appItem.filePath.isNotBlank()
+                            )
                             PlayStoreAppCard(
                                 appItem = appItem,
                                 baseUrl = uiState.baseUrl,
                                 token = token,
+                                fallbackIconPath = resolveFallbackImagePath(uiState.fallbackImages, "APPS"),
+                                showDownload = showDl,
                                 progress = uiState.downloadProgressMap["APP_${appItem.id}"],
                                 onDownload = { onDownloadApp(appItem) }
                             )
@@ -307,11 +349,13 @@ private fun PlayStoreAppCard(
     appItem: AndroidAppDto,
     baseUrl: String,
     token: String,
+    fallbackIconPath: String = "",
+    showDownload: Boolean = true,
     progress: Float?,
     onDownload: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val iconUrl = LoungeApiClient.buildAssetUrl(baseUrl, appItem.iconPath, token)
+    val iconUrl = LoungeApiClient.buildAssetUrl(baseUrl, appItem.iconPath.ifBlank { fallbackIconPath }, token)
     val screenshots = remember(appItem.screenshotsJson) {
         runCatching { Json.decodeFromString<List<String>>(appItem.screenshotsJson) }.getOrDefault(emptyList())
     }
@@ -335,12 +379,14 @@ private fun PlayStoreAppCard(
                 Text("${appItem.subCategory} • ${appItem.developer.ifBlank { "ABOTALAL Store" }}", style = MaterialTheme.typography.labelSmall, color = SoftSilver)
                 Text("${formatBytesSize(appItem.fileSizeBytes)} • ${appItem.downloadCount} تحميل", style = MaterialTheme.typography.labelSmall, color = EmeraldSuccess)
             }
-            Button(
-                onClick = onDownload,
-                colors = ButtonDefaults.buttonColors(containerColor = if (progress != null && progress >= 1f) EmeraldSuccess else CinemaRed),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(if (progress != null && progress >= 1f) "تم التحميل" else "تحميل", fontWeight = FontWeight.Bold)
+            if (showDownload) {
+                Button(
+                    onClick = onDownload,
+                    colors = ButtonDefaults.buttonColors(containerColor = if (progress != null && progress >= 1f) EmeraldSuccess else CinemaRed),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(if (progress != null && progress >= 1f) "تم التحميل" else "تحميل", fontWeight = FontWeight.Bold)
+                }
             }
         }
         if (appItem.description.isNotBlank()) {
@@ -378,6 +424,9 @@ private fun MediaSummaryRowCard(
     subtitle: String,
     badge: String,
     imageUrl: String,
+    showDownload: Boolean = false,
+    isPaidDownload: Boolean = false,
+    onDownload: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -395,6 +444,19 @@ private fun MediaSummaryRowCard(
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = SoftSilver, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 ViewerPillBadge(badge, RoyalBlue, CrispWhite)
             }
+            if (showDownload && onDownload != null) {
+                IconButton(
+                    onClick = onDownload,
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(if (isPaidDownload) CinemaRed else RoyalGold)
+                ) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = "تحميل سريع",
+                        tint = if (isPaidDownload) CrispWhite else DeepNavyVoid,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
             Icon(Icons.Default.PlayCircleFilled, contentDescription = "فتح", tint = CinemaRed, modifier = Modifier.size(34.dp))
         }
     }
@@ -406,7 +468,8 @@ fun SeriesDetailScreen(
     uiState: ViewerUiState,
     onBack: () -> Unit,
     onToggleFavorite: (Long, String) -> Unit,
-    onPlayEpisode: (EpisodeDto, EpisodeDto?) -> Unit
+    onPlayEpisode: (EpisodeDto, EpisodeDto?) -> Unit,
+    onDownloadEpisode: (EpisodeDto) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
@@ -424,7 +487,8 @@ fun SeriesDetailScreen(
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Box(modifier = Modifier.fillMaxWidth().height(290.dp).background(DeepNavyCard)) {
-                val coverUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.coverPath.ifBlank { series.posterPath }, token)
+                val fb = resolveFallbackImagePath(uiState.fallbackImages, "SERIES")
+                val coverUrl = LoungeApiClient.buildAssetUrl(uiState.baseUrl, series.coverPath.ifBlank { series.posterPath }.ifBlank { fb }, token)
                 if (coverUrl.isNotBlank()) {
                     AsyncImage(model = ImageRequest.Builder(ctx).data(coverUrl).crossfade(true).build(), contentDescription = series.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
@@ -496,6 +560,10 @@ fun SeriesDetailScreen(
         items(episodesInSeason.indices.toList(), key = { idx -> episodesInSeason[idx].id }) { idx ->
             val ep = episodesInSeason[idx]
             val next = episodesInSeason.getOrNull(idx + 1)
+            val (showDl, isPaidDl) = canShowViewerDownloadButton(
+                uiState.downloadsGlobalEnabled, uiState.downloadsDefaultMode,
+                ep.downloadEnabled, ep.downloadAccessType, ep.videoPath.isNotBlank() && !ep.sourceType.equals("YOUTUBE", true)
+            )
             ViewerGlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp).clickable { onPlayEpisode(ep, next) }
             ) {
@@ -508,6 +576,19 @@ fun SeriesDetailScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("الحلقة ${ep.episodeNumber}: ${ep.title}", style = MaterialTheme.typography.titleSmall, color = CrispWhite, fontWeight = FontWeight.Black)
                         Text("${ep.qualityLabel} • ${formatSecondsLabel(ep.durationSec)} • ${ep.viewCount} مشاهدة", style = MaterialTheme.typography.labelSmall, color = SoftSilver)
+                    }
+                    if (showDl) {
+                        IconButton(
+                            onClick = { onDownloadEpisode(ep) },
+                            modifier = Modifier.size(48.dp).clip(CircleShape).background(if (isPaidDl) CinemaRed else RoyalGold)
+                        ) {
+                            Icon(
+                                Icons.Default.Download,
+                                contentDescription = "تحميل الحلقة",
+                                tint = if (isPaidDl) CrispWhite else DeepNavyVoid,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

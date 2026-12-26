@@ -82,6 +82,8 @@ fun MovieEditorScreen(
     var subPath by remember(existing) { mutableStateOf(existing?.subtitlePath ?: "") }
     var fileSize by remember(existing) { mutableStateOf(existing?.fileSizeBytes ?: 0L) }
     var accessType by remember(existing) { mutableStateOf(existing?.accessType ?: "FREE") }
+    var downloadEnabled by remember(existing) { mutableStateOf(existing?.downloadEnabled ?: true) }
+    var downloadAccessType by remember(existing) { mutableStateOf(existing?.downloadAccessType ?: "INHERIT") }
 
     val posterPick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { onImportMedia(it, "posters") { m -> posterPath = m.relativePath } }
@@ -199,6 +201,13 @@ fun MovieEditorScreen(
                     OutlinedButton(onClick = { subPick.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (subPath.isBlank()) "إضافة ملف ترجمة (.vtt / .srt)" else "✓ الترجمة جاهزة")
                     }
+                    Spacer(Modifier.height(10.dp))
+                    DownloadControlInlineSection(
+                        downloadEnabled = downloadEnabled,
+                        downloadAccessType = downloadAccessType,
+                        onToggleEnabled = { downloadEnabled = it },
+                        onSelectAccessType = { downloadAccessType = it }
+                    )
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -239,7 +248,9 @@ fun MovieEditorScreen(
                                     translationType = translationType,
                                     isNew = isNew,
                                     sourceType = detectedType,
-                                    videoUrl = resolvedUrl
+                                    videoUrl = resolvedUrl,
+                                    downloadEnabled = downloadEnabled,
+                                    downloadAccessType = downloadAccessType
                                 )
                             )
                         },
@@ -290,6 +301,8 @@ fun ProgramEditorScreen(
     var fileSize by remember(existing) { mutableStateOf(existing?.fileSizeBytes ?: 0L) }
     var isNew by remember(existing) { mutableStateOf(existing?.isNew ?: true) }
     var accessType by remember(existing) { mutableStateOf(existing?.accessType ?: "FREE") }
+    var downloadEnabled by remember(existing) { mutableStateOf(existing?.downloadEnabled ?: true) }
+    var downloadAccessType by remember(existing) { mutableStateOf(existing?.downloadAccessType ?: "INHERIT") }
 
     val posterPick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { onImportMedia(it, "posters") { m -> posterPath = m.relativePath } }
@@ -360,6 +373,13 @@ fun ProgramEditorScreen(
                             Switch(checked = isNew, onCheckedChange = { isNew = it })
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    DownloadControlInlineSection(
+                        downloadEnabled = downloadEnabled,
+                        downloadAccessType = downloadAccessType,
+                        onToggleEnabled = { downloadEnabled = it },
+                        onSelectAccessType = { downloadAccessType = it }
+                    )
                 }
 
                 Button(
@@ -384,7 +404,9 @@ fun ProgramEditorScreen(
                                 viewCount = existing?.viewCount ?: 0L,
                                 isNew = isNew,
                                 sourceType = detected,
-                                videoUrl = resolvedUrl
+                                videoUrl = resolvedUrl,
+                                downloadEnabled = downloadEnabled,
+                                downloadAccessType = downloadAccessType
                             )
                         )
                     },
@@ -547,6 +569,8 @@ fun AudioEditorScreen(
     var coverPath by remember(existing) { mutableStateOf(existing?.coverPath ?: "") }
     var sizeBytes by remember(existing) { mutableStateOf(existing?.fileSizeBytes ?: 0L) }
     var accessType by remember(existing) { mutableStateOf(existing?.accessType ?: "FREE") }
+    var downloadEnabled by remember(existing) { mutableStateOf(existing?.downloadEnabled ?: true) }
+    var downloadAccessType by remember(existing) { mutableStateOf(existing?.downloadAccessType ?: "INHERIT") }
 
     val audioPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { onImportMedia(it, "audio") { m -> audioPath = m.relativePath; sizeBytes = m.sizeBytes } }
@@ -589,6 +613,13 @@ fun AudioEditorScreen(
                         FilterChip(selected = accessType == "FREE", onClick = { accessType = "FREE" }, label = { Text("مجاني") })
                         FilterChip(selected = accessType == "PAID", onClick = { accessType = "PAID" }, label = { Text("مدفوع") })
                     }
+                    Spacer(Modifier.height(10.dp))
+                    DownloadControlInlineSection(
+                        downloadEnabled = downloadEnabled,
+                        downloadAccessType = downloadAccessType,
+                        onToggleEnabled = { downloadEnabled = it },
+                        onSelectAccessType = { downloadAccessType = it }
+                    )
                 }
                 Button(
                     onClick = {
@@ -607,7 +638,9 @@ fun AudioEditorScreen(
                                 fileSizeBytes = if (inputMode == "LOCAL") sizeBytes else 0L,
                                 accessType = accessType,
                                 sourceType = detected,
-                                audioUrl = resolvedUrl
+                                audioUrl = resolvedUrl,
+                                downloadEnabled = downloadEnabled,
+                                downloadAccessType = downloadAccessType
                             )
                         )
                     },
@@ -637,6 +670,8 @@ fun BookEditorScreen(
     var coverPath by remember(existing) { mutableStateOf(existing?.coverPath ?: "") }
     var sizeBytes by remember(existing) { mutableStateOf(existing?.fileSizeBytes ?: 0L) }
     var accessType by remember(existing) { mutableStateOf(existing?.accessType ?: "FREE") }
+    var downloadEnabled by remember(existing) { mutableStateOf(existing?.downloadEnabled ?: true) }
+    var downloadAccessType by remember(existing) { mutableStateOf(existing?.downloadAccessType ?: "INHERIT") }
 
     val pdfPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { onImportMedia(it, "books") { m -> filePath = m.relativePath; sizeBytes = m.sizeBytes } }
@@ -669,6 +704,13 @@ fun BookEditorScreen(
                         FilterChip(selected = accessType == "FREE", onClick = { accessType = "FREE" }, label = { Text("مجاني") })
                         FilterChip(selected = accessType == "PAID", onClick = { accessType = "PAID" }, label = { Text("مدفوع") })
                     }
+                    Spacer(Modifier.height(10.dp))
+                    DownloadControlInlineSection(
+                        downloadEnabled = downloadEnabled,
+                        downloadAccessType = downloadAccessType,
+                        onToggleEnabled = { downloadEnabled = it },
+                        onSelectAccessType = { downloadAccessType = it }
+                    )
                 }
                 Button(
                     onClick = {
@@ -683,7 +725,9 @@ fun BookEditorScreen(
                                 coverPath = coverPath,
                                 filePath = filePath,
                                 fileSizeBytes = sizeBytes,
-                                accessType = accessType
+                                accessType = accessType,
+                                downloadEnabled = downloadEnabled,
+                                downloadAccessType = downloadAccessType
                             )
                         )
                     },
@@ -724,6 +768,8 @@ fun AppEditorScreen(
     var changelog by remember(existing) { mutableStateOf(existing?.changelog ?: "") }
     var hasUpdate by remember(existing) { mutableStateOf(existing?.hasUpdate ?: false) }
     var accessType by remember(existing) { mutableStateOf(existing?.accessType ?: "FREE") }
+    var downloadEnabled by remember(existing) { mutableStateOf(existing?.downloadEnabled ?: true) }
+    var downloadAccessType by remember(existing) { mutableStateOf(existing?.downloadAccessType ?: "INHERIT") }
     var filePath by remember(existing) { mutableStateOf(existing?.filePath ?: "") }
     var iconPath by remember(existing) { mutableStateOf(existing?.iconPath ?: "") }
     var sizeBytes by remember(existing) { mutableLongStateOf(existing?.fileSizeBytes ?: 0L) }
@@ -847,6 +893,13 @@ fun AppEditorScreen(
                         FilterChip(selected = accessType == "FREE", onClick = { accessType = "FREE" }, label = { Text("مجاني") })
                         FilterChip(selected = accessType == "PAID", onClick = { accessType = "PAID" }, label = { Text("مدفوع") })
                     }
+                    Spacer(Modifier.height(10.dp))
+                    DownloadControlInlineSection(
+                        downloadEnabled = downloadEnabled,
+                        downloadAccessType = downloadAccessType,
+                        onToggleEnabled = { downloadEnabled = it },
+                        onSelectAccessType = { downloadAccessType = it }
+                    )
                 }
 
                 Button(
@@ -870,7 +923,9 @@ fun AppEditorScreen(
                                 changelog = changelog.trim(),
                                 hasUpdate = hasUpdate,
                                 accessType = accessType,
-                                downloadCount = existing?.downloadCount ?: 0L
+                                downloadCount = existing?.downloadCount ?: 0L,
+                                downloadEnabled = downloadEnabled,
+                                downloadAccessType = downloadAccessType
                             )
                         )
                     },
@@ -878,6 +933,52 @@ fun AppEditorScreen(
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
                 ) { Text("حفظ في متجر التطبيقات", fontWeight = FontWeight.Black) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DownloadControlInlineSection(
+    downloadEnabled: Boolean,
+    downloadAccessType: String,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectAccessType: (String) -> Unit
+) {
+    Surface(
+        color = RoyalBlue.copy(alpha = 0.06f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Download, contentDescription = null, tint = RoyalBlueDeep, modifier = Modifier.size(18.dp))
+                    Text("زر التحميل للمشاهدين", color = InkDark, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleSmall)
+                }
+                Switch(checked = downloadEnabled, onCheckedChange = onToggleEnabled)
+            }
+            if (downloadEnabled) {
+                Text("صلاحية التحميل لهذا المحتوى:", color = InkMuted, style = MaterialTheme.typography.labelSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        "INHERIT" to "الافتراضي",
+                        "FREE" to "مجاني",
+                        "PAID" to "مدفوع",
+                        "DISABLED" to "معطّل"
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = downloadAccessType == key,
+                            onClick = { onSelectAccessType(key) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
             }
         }
     }
